@@ -110,6 +110,25 @@ BiliLiveDock::BiliLiveDock(const QString &configPath, QWidget *parent)
 
 BiliLiveDock::~BiliLiveDock() = default;
 
+void BiliLiveDock::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if (event && (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange)) {
+        refreshSummaryUi();
+        updateLiveButtonUi();
+    }
+}
+
+QString BiliLiveDock::mutedTextHex() const
+{
+    QColor c = palette().color(QPalette::PlaceholderText);
+    if (!c.isValid() || c == palette().color(QPalette::WindowText)) {
+        c = palette().color(QPalette::WindowText);
+        c.setAlphaF(0.65);
+    }
+    return c.name(QColor::HexArgb);
+}
+
 void BiliLiveDock::buildUi()
 {
     setMinimumWidth(180);
@@ -122,35 +141,45 @@ void BiliLiveDock::buildUi()
     scrollArea->setWidgetResizable(true);
     scrollArea->setFrameShape(QFrame::NoFrame);
     scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scrollArea->setStyleSheet("QScrollArea { background: transparent; border: none; }");
+    scrollArea->viewport()->setAutoFillBackground(false);
 
     auto *container = new QWidget(scrollArea);
+    container->setObjectName("olivetoolsDockContainer");
     container->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    container->setAutoFillBackground(false);
+    container->setStyleSheet("#olivetoolsDockContainer { background: transparent; }");
 
     auto *root = new QVBoxLayout(container);
-    root->setContentsMargins(8, 8, 8, 8);
-    root->setSpacing(8);
+    root->setContentsMargins(10, 10, 10, 10);
+    root->setSpacing(10);
 
-    // 1. 顶部账号栏（头像 + 信息 + 状态徽章）
-    auto *accGroup = new QGroupBox(QStringLiteral("B站账号"), container);
-    accGroup->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto *accLayout = new QVBoxLayout(accGroup);
-    accLayout->setContentsMargins(8, 8, 8, 8);
+    auto makeDivider = [container]() {
+        auto *line = new QFrame(container);
+        line->setFrameShape(QFrame::HLine);
+        line->setFrameShadow(QFrame::Sunken);
+        return line;
+    };
+
+    // 1. 顶部账号栏（头像 + 信息 + 状态徽章，无卡片外框）
+    auto *accLayout = new QVBoxLayout();
+    accLayout->setContentsMargins(0, 0, 0, 0);
     accLayout->setSpacing(8);
 
     auto *accRow = new QHBoxLayout();
     accRow->setSpacing(8);
 
-    avatarLabel_ = new QLabel(accGroup);
+    avatarLabel_ = new QLabel(container);
     avatarLabel_->setFixedSize(kAvatarSize, kAvatarSize);
     avatarLabel_->setAlignment(Qt::AlignCenter);
     setAvatarPixmap(QPixmap());
 
-    accountLabel_ = new QLabel(QStringLiteral("未登录"), accGroup);
+    accountLabel_ = new QLabel(QStringLiteral("未登录"), container);
     accountLabel_->setWordWrap(true);
     accountLabel_->setMinimumWidth(0);
     accountLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
-    liveBadgeLabel_ = new QLabel(QStringLiteral("未开播"), accGroup);
+    liveBadgeLabel_ = new QLabel(QStringLiteral("未开播"), container);
     liveBadgeLabel_->setAlignment(Qt::AlignCenter);
     liveBadgeLabel_->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
 
@@ -158,23 +187,27 @@ void BiliLiveDock::buildUi()
     accRow->addWidget(accountLabel_, 1, Qt::AlignVCenter);
     accRow->addWidget(liveBadgeLabel_, 0, Qt::AlignTop);
 
-    loginBtn_ = new QPushButton(QStringLiteral("扫码登录"), accGroup);
+    loginBtn_ = new QPushButton(QStringLiteral("扫码登录"), container);
     loginBtn_->setMinimumHeight(32);
     connect(loginBtn_, &QPushButton::clicked, this, &BiliLiveDock::onLoginClicked);
 
     accLayout->addLayout(accRow);
     accLayout->addWidget(loginBtn_);
-    root->addWidget(accGroup);
+    root->addLayout(accLayout);
 
-    // 2. 当前直播信息摘要（仅展示，不放表单）
-    infoGroup_ = new QGroupBox(QStringLiteral("当前直播信息"), container);
-    infoGroup_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto *infoLayout = new QVBoxLayout(infoGroup_);
-    infoLayout->setContentsMargins(8, 8, 8, 8);
+    infoDivider_ = makeDivider();
+    root->addWidget(infoDivider_);
+
+    // 2. 当前直播信息摘要（透明扁平排版，与混音器风格一致）
+    infoSection_ = new QWidget(container);
+    infoSection_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    infoSection_->setAutoFillBackground(false);
+    auto *infoLayout = new QVBoxLayout(infoSection_);
+    infoLayout->setContentsMargins(0, 0, 0, 0);
     infoLayout->setSpacing(5);
 
     auto makeInfoLabel = [this]() {
-        auto *lbl = new QLabel(infoGroup_);
+        auto *lbl = new QLabel(infoSection_);
         lbl->setWordWrap(true);
         lbl->setMinimumWidth(0);
         lbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -190,11 +223,13 @@ void BiliLiveDock::buildUi()
     infoLayout->addWidget(areaValueLabel_);
     infoLayout->addWidget(announcementValueLabel_);
     infoLayout->addWidget(protocolValueLabel_);
-    root->addWidget(infoGroup_);
+    root->addWidget(infoSection_);
+
+    root->addWidget(makeDivider());
 
     // 3. 主操作：开播 / 停播按钮
     toggleLiveBtn_ = new QPushButton(QStringLiteral("▶ 开始直播"), container);
-    toggleLiveBtn_->setMinimumHeight(38);
+    toggleLiveBtn_->setMinimumHeight(36);
     toggleLiveBtn_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     connect(toggleLiveBtn_, &QPushButton::clicked, this, &BiliLiveDock::onToggleLiveClicked);
     root->addWidget(toggleLiveBtn_);
@@ -222,7 +257,6 @@ void BiliLiveDock::buildUi()
     statusLabel_->setWordWrap(true);
     statusLabel_->setMinimumWidth(0);
     statusLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    statusLabel_->setStyleSheet("color: #888888; font-size: 11px;");
     root->addWidget(statusLabel_);
     root->addStretch(1);
 
@@ -304,47 +338,50 @@ void BiliLiveDock::refreshSummaryUi()
     const bool loggedIn = userService_->isLoggedIn();
     const AccountInfo acc = userService_->currentAccount();
     const AppSettings settings = userService_->settings();
+    const QString muted = mutedTextHex();
 
     if (loggedIn) {
         accountLabel_->setText(
-            QStringLiteral("<b>%1</b><br/><span style='color:#9aa0a6;font-size:11px;'>Lv.%2 · 房间 %3</span>")
-                .arg(acc.uname.toHtmlEscaped())
+            QStringLiteral("<b>%1</b><br/><span style='color:%2;font-size:11px;'>Lv.%3 · 房间 %4</span>")
+                .arg(acc.uname.toHtmlEscaped(), muted)
                 .arg(acc.level)
                 .arg(acc.roomId.toHtmlEscaped()));
         loadAvatarAsync(acc.face);
 
         const QString titleText = acc.lastTitle.isEmpty() ? QStringLiteral("未设置") : acc.lastTitle;
-        titleValueLabel_->setText(QStringLiteral("<span style='color:#9aa0a6;'>标题:</span> %1").arg(titleText.toHtmlEscaped()));
+        titleValueLabel_->setText(QStringLiteral("<span style='color:%1;'>标题:</span> %2").arg(muted, titleText.toHtmlEscaped()));
 
         QString areaText = QStringLiteral("未设置");
         if (!acc.lastParentAreaName.isEmpty() || !acc.lastSubAreaName.isEmpty()) {
             areaText = QStringLiteral("%1 · %2").arg(acc.lastParentAreaName, acc.lastSubAreaName);
         }
-        areaValueLabel_->setText(QStringLiteral("<span style='color:#9aa0a6;'>分区:</span> %1").arg(areaText.toHtmlEscaped()));
+        areaValueLabel_->setText(QStringLiteral("<span style='color:%1;'>分区:</span> %2").arg(muted, areaText.toHtmlEscaped()));
 
         const QString annText = acc.lastAnnouncement.isEmpty() ? QStringLiteral("无") : acc.lastAnnouncement;
-        announcementValueLabel_->setText(QStringLiteral("<span style='color:#9aa0a6;'>公告:</span> %1").arg(annText.toHtmlEscaped()));
+        announcementValueLabel_->setText(QStringLiteral("<span style='color:%1;'>公告:</span> %2").arg(muted, annText.toHtmlEscaped()));
 
         QString protoText = protocolDisplayName(settings.preferredProtocol);
         if (lastStreamResult_.isSuccess()) {
             protoText += QStringLiteral("（已获取推流码）");
         }
-        protocolValueLabel_->setText(QStringLiteral("<span style='color:#9aa0a6;'>协议:</span> %1").arg(protoText.toHtmlEscaped()));
+        protocolValueLabel_->setText(QStringLiteral("<span style='color:%1;'>线路:</span> %2").arg(muted, protoText.toHtmlEscaped()));
     } else {
-        accountLabel_->setText(QStringLiteral("未登录<br/><span style='color:#9aa0a6;font-size:11px;'>请扫码登录 B 站账号</span>"));
+        accountLabel_->setText(QStringLiteral("未登录<br/><span style='color:%1;font-size:11px;'>请扫码登录 B 站账号</span>").arg(muted));
         loadAvatarAsync(QString());
     }
 
     if (liveService_->isLive()) {
         liveBadgeLabel_->setText(QStringLiteral("直播中"));
-        liveBadgeLabel_->setStyleSheet("background: #d9534f; color: white; border-radius: 4px; padding: 2px 6px; font-weight: bold; font-size: 11px;");
+        liveBadgeLabel_->setStyleSheet("background: #c0392b; color: #ffffff; border-radius: 4px; padding: 2px 6px; font-weight: bold; font-size: 11px;");
     } else {
         liveBadgeLabel_->setText(QStringLiteral("未开播"));
-        liveBadgeLabel_->setStyleSheet("background: #555555; color: #dddddd; border-radius: 4px; padding: 2px 6px; font-size: 11px;");
+        liveBadgeLabel_->setStyleSheet(QStringLiteral("background: %1; color: %2; border-radius: 4px; padding: 2px 6px; font-size: 11px;")
+                                           .arg(palette().color(QPalette::Button).name(), muted));
     }
 
     loginBtn_->setVisible(!loggedIn);
-    infoGroup_->setVisible(loggedIn);
+    infoDivider_->setVisible(loggedIn);
+    infoSection_->setVisible(loggedIn);
     settingsBtn_->setEnabled(loggedIn && !busy_);
     settingsBtn_->setVisible(loggedIn);
     accountMgrBtn_->setVisible(loggedIn || !userService_->allAccounts().isEmpty());
@@ -355,13 +392,16 @@ void BiliLiveDock::updateLiveButtonUi()
 {
     if (stopDelayTimer_ && stopDelayTimer_->isActive() && stopDelayRemainingSec_ > 0) {
         toggleLiveBtn_->setText(QStringLiteral("⏹ 立即关播 (%1s)").arg(stopDelayRemainingSec_));
-        toggleLiveBtn_->setStyleSheet("QPushButton { background-color: #e67e22; color: white; font-weight: bold; border-radius: 4px; }");
+        toggleLiveBtn_->setStyleSheet("QPushButton { background-color: #c96f1e; color: #ffffff; font-weight: bold; }");
     } else if (liveService_->isLive()) {
         toggleLiveBtn_->setText(QStringLiteral("⏹ 停止直播"));
-        toggleLiveBtn_->setStyleSheet("QPushButton { background-color: #d9534f; color: white; font-weight: bold; border-radius: 4px; }");
+        toggleLiveBtn_->setStyleSheet("QPushButton { background-color: #c0392b; color: #ffffff; font-weight: bold; }");
     } else {
         toggleLiveBtn_->setText(QStringLiteral("▶ 开始直播"));
-        toggleLiveBtn_->setStyleSheet("QPushButton { background-color: #00aeec; color: white; font-weight: bold; border-radius: 4px; }");
+        const QString accent = palette().color(QPalette::Highlight).name();
+        const QString accentText = palette().color(QPalette::HighlightedText).name();
+        toggleLiveBtn_->setStyleSheet(
+            QStringLiteral("QPushButton { background-color: %1; color: %2; font-weight: bold; }").arg(accent, accentText));
     }
 }
 
@@ -376,7 +416,11 @@ void BiliLiveDock::setBusy(bool busy)
 void BiliLiveDock::setStatus(const QString &text, bool isError)
 {
     statusLabel_->setText(text);
-    statusLabel_->setStyleSheet(isError ? "color: #ff6b6b; font-size: 11px;" : "color: #888888; font-size: 11px;");
+    if (isError) {
+        statusLabel_->setStyleSheet("color: #e06c75; font-size: 11px;");
+    } else {
+        statusLabel_->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;").arg(mutedTextHex()));
+    }
 }
 
 StreamEndpoint BiliLiveDock::selectEndpointForProtocol(

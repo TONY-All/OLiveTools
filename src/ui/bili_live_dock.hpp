@@ -1,6 +1,7 @@
 #pragma once
 
-#include <QGroupBox>
+#include <QEvent>
+#include <QFrame>
 #include <QLabel>
 #include <QPixmap>
 #include <QPushButton>
@@ -28,6 +29,9 @@ public:
     explicit BiliLiveDock(const QString &configPath, QWidget *parent = nullptr);
     ~BiliLiveDock() override;
 
+protected:
+    void changeEvent(QEvent *event) override;
+
 private slots:
     void onLoginClicked();
     void onManageAccountClicked();
@@ -46,6 +50,7 @@ private:
     void updateLiveButtonUi();
     void setBusy(bool busy);
     void setStatus(const QString &text, bool isError = false);
+    QString mutedTextHex() const;
     void performStartLiveFlow();
     void scheduleDelayedStopLive(int delaySeconds);
     void cancelPendingStopDelay();
@@ -74,8 +79,9 @@ private:
     QLabel *liveBadgeLabel_ = nullptr;
     QPushButton *loginBtn_ = nullptr;
 
-    // 2. Room info summary (read-only)
-    QGroupBox *infoGroup_ = nullptr;
+    // 2. Room info summary (read-only, flat OBS native section)
+    QWidget *infoSection_ = nullptr;
+    QFrame *infoDivider_ = nullptr;
     QLabel *titleValueLabel_ = nullptr;
     QLabel *areaValueLabel_ = nullptr;
     QLabel *announcementValueLabel_ = nullptr;

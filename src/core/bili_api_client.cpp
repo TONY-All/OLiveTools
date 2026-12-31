@@ -434,6 +434,42 @@ void BiliApiClient::sendPostForm(const QString &baseUrl, const QMap<QString, QSt
 #endif
 }
 
+void BiliApiClient::downloadBytes(const QString &urlStr, BytesCallback cb)
+{
+    const QUrl url(urlStr);
+    if (!url.isValid() || url.scheme().isEmpty()) {
+        if (cb) cb(false, QByteArray(), QStringLiteral("无效的 URL"));
+        return;
+    }
+
+#ifdef _WIN32
+    QPointer<BiliApiClient> self(this);
+    std::thread([self, url, cb = std::move(cb)]() mutable {
+        WinHttpResponse resp = executeWinHttpRequest(url, false, QByteArray(), QString(), false);
+        if (!self) return;
+        QMetaObject::invokeMethod(
+            self,
+            [resp = std::move(resp), cb = std::move(cb)]() {
+                if (cb) cb(resp.ok, resp.body, resp.error);
+            },
+            Qt::QueuedConnection);
+    }).detach();
+#else
+    QNetworkRequest req(url);
+    req.setTransferTimeout(kRequestTimeoutMs);
+    req.setRawHeader("User-Agent", kUserAgent);
+    QNetworkReply *reply = nam_->get(req);
+    connect(reply, &QNetworkReply::finished, this, [reply, cb = std::move(cb)]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            if (cb) cb(false, QByteArray(), reply->errorString());
+            return;
+        }
+        if (cb) cb(true, reply->readAll(), QString());
+    });
+#endif
+}
+
 void BiliApiClient::getPassportQrcode(JsonCallback cb)
 {
     sendGet("https://passport.bilibili.com/x/passport-login/web/qrcode/generate", {}, std::move(cb));

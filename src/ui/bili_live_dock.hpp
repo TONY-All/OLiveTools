@@ -1,10 +1,8 @@
 #pragma once
 
-#include <QCheckBox>
-#include <QComboBox>
 #include <QGroupBox>
 #include <QLabel>
-#include <QLineEdit>
+#include <QPixmap>
 #include <QPushButton>
 #include <QString>
 #include <QWidget>
@@ -32,18 +30,8 @@ public:
 private slots:
     void onLoginClicked();
     void onManageAccountClicked();
-    void onSyncRoomProfileClicked();
-    void onUpdateTitleClicked();
-    void onUpdateAnnouncementClicked();
-    void onUpdateAreaClicked();
-    void onParentAreaChanged(int index);
+    void onOpenSettingsClicked();
     void onToggleLiveClicked();
-    void onProtocolChanged(int index);
-    void onCopyServerClicked();
-    void onCopyKeyClicked();
-    void onToggleKeyVisibilityClicked();
-    void onApplyToObsClicked();
-    void onSettingsChanged();
 
     void onObsStreamingStopped();
     void onObsExiting();
@@ -51,15 +39,16 @@ private slots:
 private:
     void buildUi();
     void loadInitialState();
-    void refreshAccountUi();
-    void refreshPartitionsUi(const QString &selectParent, const QString &selectSub);
-    void refreshStreamUi();
+    void refreshSummaryUi();
+    void loadAvatarAsync(const QString &faceUrl);
+    void setAvatarPixmap(const QPixmap &src);
     void updateLiveButtonUi();
     void setBusy(bool busy);
     void setStatus(const QString &text, bool isError = false);
-
-    StreamEndpoint currentSelectedEndpoint() const;
     void performStartLiveFlow();
+
+    static QString protocolDisplayName(StreamProtocol proto);
+    StreamEndpoint selectEndpointForProtocol(StreamProtocol proto, StreamProtocol *actualProtoOut = nullptr) const;
 
     std::unique_ptr<ConfigStore> configStore_;
     BiliApiClient *apiClient_ = nullptr;
@@ -69,47 +58,29 @@ private:
     ObsStreamBridge *obsBridge_ = nullptr;
 
     StartLiveResult lastStreamResult_;
-    bool showStreamKey_ = false;
+    QString loadedAvatarUrl_;
     bool busy_ = false;
     bool stoppingViaPlugin_ = false;
 
-    // Account header
+    // 1. Account summary
+    QLabel *avatarLabel_ = nullptr;
     QLabel *accountLabel_ = nullptr;
     QLabel *liveBadgeLabel_ = nullptr;
     QPushButton *loginBtn_ = nullptr;
+
+    // 2. Room info summary (read-only)
+    QGroupBox *infoGroup_ = nullptr;
+    QLabel *titleValueLabel_ = nullptr;
+    QLabel *areaValueLabel_ = nullptr;
+    QLabel *announcementValueLabel_ = nullptr;
+    QLabel *protocolValueLabel_ = nullptr;
+
+    // 3. Secondary actions (popups) & Primary action
+    QPushButton *settingsBtn_ = nullptr;
     QPushButton *accountMgrBtn_ = nullptr;
-
-    // Room config
-    QGroupBox *roomGroup_ = nullptr;
-    QLineEdit *titleEdit_ = nullptr;
-    QPushButton *updateTitleBtn_ = nullptr;
-    QLineEdit *announcementEdit_ = nullptr;
-    QPushButton *updateAnnouncementBtn_ = nullptr;
-    QComboBox *parentAreaCombo_ = nullptr;
-    QComboBox *subAreaCombo_ = nullptr;
-    QPushButton *updateAreaBtn_ = nullptr;
-    QPushButton *syncProfileBtn_ = nullptr;
-
-    // Linkage settings
-    QGroupBox *linkageGroup_ = nullptr;
-    QCheckBox *autoApplyObsCheck_ = nullptr;
-    QCheckBox *autoStartObsCheck_ = nullptr;
-    QComboBox *obsStopBehaviorCombo_ = nullptr;
-
-    // Primary action
     QPushButton *toggleLiveBtn_ = nullptr;
 
-    // Stream info
-    QGroupBox *streamGroup_ = nullptr;
-    QComboBox *protocolCombo_ = nullptr;
-    QLineEdit *serverEdit_ = nullptr;
-    QPushButton *copyServerBtn_ = nullptr;
-    QLineEdit *keyEdit_ = nullptr;
-    QPushButton *toggleKeyBtn_ = nullptr;
-    QPushButton *copyKeyBtn_ = nullptr;
-    QPushButton *applyObsBtn_ = nullptr;
-
-    // Status line
+    // 4. Status line
     QLabel *statusLabel_ = nullptr;
 };
 

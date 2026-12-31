@@ -72,6 +72,8 @@ if(BUILD_OBS_PLUGIN)
         src/ui/face_verify_dialog.cpp
         src/ui/account_dialog.hpp
         src/ui/account_dialog.cpp
+        src/ui/room_settings_dialog.hpp
+        src/ui/room_settings_dialog.cpp
         src/ui/bili_live_dock.hpp
         src/ui/bili_live_dock.cpp
     )

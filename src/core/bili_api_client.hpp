@@ -15,6 +15,7 @@ class BiliApiClient : public QObject {
 
 public:
     using JsonCallback = std::function<void(bool ok, const QJsonObject &json, const QString &error)>;
+    using BytesCallback = std::function<void(bool ok, const QByteArray &data, const QString &error)>;
     using PollCallback = std::function<void(
         bool ok,
         const QJsonObject &json,
@@ -27,6 +28,9 @@ public:
     void setCookieString(const QString &cookieStr);
     QMap<QString, QString> cookies() const { return cookies_; }
     void clearCookies() { cookies_.clear(); }
+
+    // 通用二进制资源下载（如头像）
+    void downloadBytes(const QString &urlStr, BytesCallback cb);
 
     // 扫码登录
     void getPassportQrcode(JsonCallback cb);

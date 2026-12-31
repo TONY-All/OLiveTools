@@ -1,10 +1,9 @@
 #include "ui/bili_live_dock.hpp"
 
-#include <QApplication>
-#include <QClipboard>
-#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
 #include <QScrollArea>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -18,8 +17,43 @@
 #include "ui/account_dialog.hpp"
 #include "ui/face_verify_dialog.hpp"
 #include "ui/qr_login_dialog.hpp"
+#include "ui/room_settings_dialog.hpp"
 
 namespace olivetools {
+
+namespace {
+constexpr int kAvatarSize = 40;
+
+QPixmap makeCircularPixmap(const QPixmap &src, int size)
+{
+    QPixmap out(size, size);
+    out.fill(Qt::transparent);
+
+    QPainter painter(&out);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    QPainterPath path;
+    path.addEllipse(0, 0, size, size);
+    painter.setClipPath(path);
+
+    if (!src.isNull()) {
+        const QPixmap scaled = src.scaled(size, size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        const int x = (size - scaled.width()) / 2;
+        const int y = (size - scaled.height()) / 2;
+        painter.drawPixmap(x, y, scaled);
+    } else {
+        painter.fillRect(0, 0, size, size, QColor(80, 84, 92));
+        painter.setPen(QColor(210, 214, 220));
+        QFont f = painter.font();
+        f.setBold(true);
+        f.setPointSize(14);
+        painter.setFont(f);
+        painter.drawText(QRect(0, 0, size, size), Qt::AlignCenter, QStringLiteral("B"));
+    }
+    return out;
+}
+} // namespace
 
 BiliLiveDock::BiliLiveDock(const QString &configPath, QWidget *parent)
     : QWidget(parent),
@@ -34,17 +68,24 @@ BiliLiveDock::BiliLiveDock(const QString &configPath, QWidget *parent)
 
     connect(userService_, &UserService::accountChanged, this, [this](const AccountInfo &) {
         lastStreamResult_ = StartLiveResult{};
+        loadedAvatarUrl_.clear();
         liveService_->setLiveState(false);
-        refreshAccountUi();
-        refreshStreamUi();
+        refreshSummaryUi();
         if (userService_->isLoggedIn()) {
-            onSyncRoomProfileClicked();
+            liveService_->syncRoomProfile([this](bool ok, const RoomProfile &, const QString &err) {
+                if (ok) {
+                    refreshSummaryUi();
+                    setStatus(QStringLiteral("已同步房间信息"));
+                } else {
+                    setStatus(err, true);
+                }
+            });
         }
     });
 
     connect(liveService_, &LiveService::liveStateChanged, this, [this](bool) {
         updateLiveButtonUi();
-        refreshAccountUi();
+        refreshSummaryUi();
     });
 
     connect(obsBridge_, &ObsStreamBridge::obsStreamingStopped, this, &BiliLiveDock::onObsStreamingStopped);
@@ -57,173 +98,116 @@ BiliLiveDock::~BiliLiveDock() = default;
 
 void BiliLiveDock::buildUi()
 {
+    setMinimumWidth(180);
+    setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
+
     auto *outerLayout = new QVBoxLayout(this);
     outerLayout->setContentsMargins(0, 0, 0, 0);
 
     auto *scrollArea = new QScrollArea(this);
     scrollArea->setWidgetResizable(true);
     scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
     auto *container = new QWidget(scrollArea);
+    container->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+
     auto *root = new QVBoxLayout(container);
     root->setContentsMargins(8, 8, 8, 8);
     root->setSpacing(8);
 
-    // 1. 顶部账号栏
+    // 1. 顶部账号栏（头像 + 信息 + 状态徽章）
     auto *accGroup = new QGroupBox(QStringLiteral("B站账号"), container);
+    accGroup->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto *accLayout = new QVBoxLayout(accGroup);
-    accLayout->setSpacing(6);
+    accLayout->setContentsMargins(8, 8, 8, 8);
+    accLayout->setSpacing(8);
 
-    auto *accTopRow = new QHBoxLayout();
+    auto *accRow = new QHBoxLayout();
+    accRow->setSpacing(8);
+
+    avatarLabel_ = new QLabel(accGroup);
+    avatarLabel_->setFixedSize(kAvatarSize, kAvatarSize);
+    avatarLabel_->setAlignment(Qt::AlignCenter);
+    setAvatarPixmap(QPixmap());
+
     accountLabel_ = new QLabel(QStringLiteral("未登录"), accGroup);
     accountLabel_->setWordWrap(true);
+    accountLabel_->setMinimumWidth(0);
+    accountLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+
     liveBadgeLabel_ = new QLabel(QStringLiteral("未开播"), accGroup);
     liveBadgeLabel_->setAlignment(Qt::AlignCenter);
-    liveBadgeLabel_->setFixedWidth(56);
-    accTopRow->addWidget(accountLabel_, 1);
-    accTopRow->addWidget(liveBadgeLabel_);
+    liveBadgeLabel_->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
 
-    auto *accBtnRow = new QHBoxLayout();
+    accRow->addWidget(avatarLabel_, 0, Qt::AlignTop);
+    accRow->addWidget(accountLabel_, 1, Qt::AlignVCenter);
+    accRow->addWidget(liveBadgeLabel_, 0, Qt::AlignTop);
+
     loginBtn_ = new QPushButton(QStringLiteral("扫码登录"), accGroup);
-    accountMgrBtn_ = new QPushButton(QStringLiteral("切换 / 管理账号"), accGroup);
+    loginBtn_->setMinimumHeight(32);
     connect(loginBtn_, &QPushButton::clicked, this, &BiliLiveDock::onLoginClicked);
-    connect(accountMgrBtn_, &QPushButton::clicked, this, &BiliLiveDock::onManageAccountClicked);
-    accBtnRow->addWidget(loginBtn_);
-    accBtnRow->addWidget(accountMgrBtn_);
 
-    accLayout->addLayout(accTopRow);
-    accLayout->addLayout(accBtnRow);
+    accLayout->addLayout(accRow);
+    accLayout->addWidget(loginBtn_);
     root->addWidget(accGroup);
 
-    // 2. 直播间配置区
-    roomGroup_ = new QGroupBox(QStringLiteral("直播间配置"), container);
-    auto *roomLayout = new QVBoxLayout(roomGroup_);
-    roomLayout->setSpacing(6);
+    // 2. 当前直播信息摘要（仅展示，不放表单）
+    infoGroup_ = new QGroupBox(QStringLiteral("当前直播信息"), container);
+    infoGroup_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto *infoLayout = new QVBoxLayout(infoGroup_);
+    infoLayout->setContentsMargins(8, 8, 8, 8);
+    infoLayout->setSpacing(5);
 
-    auto *titleRow = new QHBoxLayout();
-    titleEdit_ = new QLineEdit(roomGroup_);
-    titleEdit_->setPlaceholderText(QStringLiteral("输入直播标题..."));
-    updateTitleBtn_ = new QPushButton(QStringLiteral("更新"), roomGroup_);
-    updateTitleBtn_->setFixedWidth(52);
-    connect(updateTitleBtn_, &QPushButton::clicked, this, &BiliLiveDock::onUpdateTitleClicked);
-    titleRow->addWidget(titleEdit_, 1);
-    titleRow->addWidget(updateTitleBtn_);
+    auto makeInfoLabel = [this]() {
+        auto *lbl = new QLabel(infoGroup_);
+        lbl->setWordWrap(true);
+        lbl->setMinimumWidth(0);
+        lbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        return lbl;
+    };
 
-    auto *annRow = new QHBoxLayout();
-    announcementEdit_ = new QLineEdit(roomGroup_);
-    announcementEdit_->setMaxLength(60);
-    announcementEdit_->setPlaceholderText(QStringLiteral("主播公告（最多60字，留空隐藏）"));
-    updateAnnouncementBtn_ = new QPushButton(QStringLiteral("更新"), roomGroup_);
-    updateAnnouncementBtn_->setFixedWidth(52);
-    connect(updateAnnouncementBtn_, &QPushButton::clicked, this, &BiliLiveDock::onUpdateAnnouncementClicked);
-    annRow->addWidget(announcementEdit_, 1);
-    annRow->addWidget(updateAnnouncementBtn_);
+    titleValueLabel_ = makeInfoLabel();
+    areaValueLabel_ = makeInfoLabel();
+    announcementValueLabel_ = makeInfoLabel();
+    protocolValueLabel_ = makeInfoLabel();
 
-    auto *areaRow = new QHBoxLayout();
-    parentAreaCombo_ = new QComboBox(roomGroup_);
-    subAreaCombo_ = new QComboBox(roomGroup_);
-    updateAreaBtn_ = new QPushButton(QStringLiteral("更新"), roomGroup_);
-    updateAreaBtn_->setFixedWidth(52);
-    connect(parentAreaCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &BiliLiveDock::onParentAreaChanged);
-    connect(updateAreaBtn_, &QPushButton::clicked, this, &BiliLiveDock::onUpdateAreaClicked);
-    areaRow->addWidget(parentAreaCombo_, 1);
-    areaRow->addWidget(subAreaCombo_, 1);
-    areaRow->addWidget(updateAreaBtn_);
+    infoLayout->addWidget(titleValueLabel_);
+    infoLayout->addWidget(areaValueLabel_);
+    infoLayout->addWidget(announcementValueLabel_);
+    infoLayout->addWidget(protocolValueLabel_);
+    root->addWidget(infoGroup_);
 
-    syncProfileBtn_ = new QPushButton(QStringLiteral("从 B 站同步房间信息"), roomGroup_);
-    connect(syncProfileBtn_, &QPushButton::clicked, this, &BiliLiveDock::onSyncRoomProfileClicked);
-
-    roomLayout->addWidget(new QLabel(QStringLiteral("直播标题"), roomGroup_));
-    roomLayout->addLayout(titleRow);
-    roomLayout->addWidget(new QLabel(QStringLiteral("主播公告"), roomGroup_));
-    roomLayout->addLayout(annRow);
-    roomLayout->addWidget(new QLabel(QStringLiteral("直播分区"), roomGroup_));
-    roomLayout->addLayout(areaRow);
-    roomLayout->addWidget(syncProfileBtn_);
-    root->addWidget(roomGroup_);
-
-    // 3. OBS 联动设置
-    linkageGroup_ = new QGroupBox(QStringLiteral("OBS 联动设置"), container);
-    auto *linkLayout = new QVBoxLayout(linkageGroup_);
-    linkLayout->setSpacing(6);
-
-    autoApplyObsCheck_ = new QCheckBox(QStringLiteral("开播时自动写入 OBS 推流设置"), linkageGroup_);
-    autoStartObsCheck_ = new QCheckBox(QStringLiteral("开播后自动开始 OBS 推流"), linkageGroup_);
-
-    auto *stopRow = new QHBoxLayout();
-    stopRow->addWidget(new QLabel(QStringLiteral("OBS 停播时:"), linkageGroup_));
-    obsStopBehaviorCombo_ = new QComboBox(linkageGroup_);
-    obsStopBehaviorCombo_->addItem(QStringLiteral("弹窗确认后关播"), static_cast<int>(ObsStopBehavior::Confirm));
-    obsStopBehaviorCombo_->addItem(QStringLiteral("自动关闭 B 站直播间"), static_cast<int>(ObsStopBehavior::AutoStop));
-    obsStopBehaviorCombo_->addItem(QStringLiteral("不联动（仅手动关播）"), static_cast<int>(ObsStopBehavior::Manual));
-    stopRow->addWidget(obsStopBehaviorCombo_, 1);
-
-    connect(autoApplyObsCheck_, &QCheckBox::toggled, this, &BiliLiveDock::onSettingsChanged);
-    connect(autoStartObsCheck_, &QCheckBox::toggled, this, &BiliLiveDock::onSettingsChanged);
-    connect(obsStopBehaviorCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &BiliLiveDock::onSettingsChanged);
-
-    linkLayout->addWidget(autoApplyObsCheck_);
-    linkLayout->addWidget(autoStartObsCheck_);
-    linkLayout->addLayout(stopRow);
-    root->addWidget(linkageGroup_);
-
-    // 4. 主操作按钮
-    toggleLiveBtn_ = new QPushButton(QStringLiteral("开始直播"), container);
+    // 3. 主操作：开播 / 停播按钮
+    toggleLiveBtn_ = new QPushButton(QStringLiteral("▶ 开始直播"), container);
     toggleLiveBtn_->setMinimumHeight(38);
+    toggleLiveBtn_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     connect(toggleLiveBtn_, &QPushButton::clicked, this, &BiliLiveDock::onToggleLiveClicked);
     root->addWidget(toggleLiveBtn_);
 
-    // 5. 推流码信息区
-    streamGroup_ = new QGroupBox(QStringLiteral("推流码信息"), container);
-    auto *streamLayout = new QVBoxLayout(streamGroup_);
-    streamLayout->setSpacing(6);
+    // 4. 二级设置入口（弹出窗口）
+    auto *toolRow = new QHBoxLayout();
+    toolRow->setSpacing(6);
 
-    auto *protoRow = new QHBoxLayout();
-    protoRow->addWidget(new QLabel(QStringLiteral("推流协议:"), streamGroup_));
-    protocolCombo_ = new QComboBox(streamGroup_);
-    protocolCombo_->addItem(QStringLiteral("RTMP-1 (默认)"), static_cast<int>(StreamProtocol::Rtmp1));
-    protocolCombo_->addItem(QStringLiteral("RTMP-2 (备用)"), static_cast<int>(StreamProtocol::Rtmp2));
-    protocolCombo_->addItem(QStringLiteral("SRT (低延迟)"), static_cast<int>(StreamProtocol::Srt));
-    connect(protocolCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &BiliLiveDock::onProtocolChanged);
-    protoRow->addWidget(protocolCombo_, 1);
+    settingsBtn_ = new QPushButton(QStringLiteral("直播设置"), container);
+    settingsBtn_->setMinimumWidth(0);
+    settingsBtn_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    connect(settingsBtn_, &QPushButton::clicked, this, &BiliLiveDock::onOpenSettingsClicked);
 
-    auto *serverRow = new QHBoxLayout();
-    serverEdit_ = new QLineEdit(streamGroup_);
-    serverEdit_->setReadOnly(true);
-    copyServerBtn_ = new QPushButton(QStringLiteral("复制"), streamGroup_);
-    copyServerBtn_->setFixedWidth(52);
-    connect(copyServerBtn_, &QPushButton::clicked, this, &BiliLiveDock::onCopyServerClicked);
-    serverRow->addWidget(serverEdit_, 1);
-    serverRow->addWidget(copyServerBtn_);
+    accountMgrBtn_ = new QPushButton(QStringLiteral("账号管理"), container);
+    accountMgrBtn_->setMinimumWidth(0);
+    accountMgrBtn_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    connect(accountMgrBtn_, &QPushButton::clicked, this, &BiliLiveDock::onManageAccountClicked);
 
-    auto *keyRow = new QHBoxLayout();
-    keyEdit_ = new QLineEdit(streamGroup_);
-    keyEdit_->setReadOnly(true);
-    keyEdit_->setEchoMode(QLineEdit::Password);
-    toggleKeyBtn_ = new QPushButton(QStringLiteral("显示"), streamGroup_);
-    toggleKeyBtn_->setFixedWidth(48);
-    copyKeyBtn_ = new QPushButton(QStringLiteral("复制"), streamGroup_);
-    copyKeyBtn_->setFixedWidth(52);
-    connect(toggleKeyBtn_, &QPushButton::clicked, this, &BiliLiveDock::onToggleKeyVisibilityClicked);
-    connect(copyKeyBtn_, &QPushButton::clicked, this, &BiliLiveDock::onCopyKeyClicked);
-    keyRow->addWidget(keyEdit_, 1);
-    keyRow->addWidget(toggleKeyBtn_);
-    keyRow->addWidget(copyKeyBtn_);
+    toolRow->addWidget(settingsBtn_, 1);
+    toolRow->addWidget(accountMgrBtn_, 1);
+    root->addLayout(toolRow);
 
-    applyObsBtn_ = new QPushButton(QStringLiteral("应用当前协议到 OBS 推流设置"), streamGroup_);
-    connect(applyObsBtn_, &QPushButton::clicked, this, &BiliLiveDock::onApplyToObsClicked);
-
-    streamLayout->addLayout(protoRow);
-    streamLayout->addWidget(new QLabel(QStringLiteral("服务器地址"), streamGroup_));
-    streamLayout->addLayout(serverRow);
-    streamLayout->addWidget(new QLabel(QStringLiteral("推流码"), streamGroup_));
-    streamLayout->addLayout(keyRow);
-    streamLayout->addWidget(applyObsBtn_);
-    root->addWidget(streamGroup_);
-
-    // 6. 底部状态提示
+    // 5. 底部状态提示
     statusLabel_ = new QLabel(QStringLiteral("就绪"), container);
     statusLabel_->setWordWrap(true);
+    statusLabel_->setMinimumWidth(0);
+    statusLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     statusLabel_->setStyleSheet("color: #888888; font-size: 11px;");
     root->addWidget(statusLabel_);
     root->addStretch(1);
@@ -235,34 +219,13 @@ void BiliLiveDock::buildUi()
 void BiliLiveDock::loadInitialState()
 {
     userService_->initFromConfig();
-
-    const AppSettings s = userService_->settings();
-    autoApplyObsCheck_->blockSignals(true);
-    autoStartObsCheck_->blockSignals(true);
-    obsStopBehaviorCombo_->blockSignals(true);
-    protocolCombo_->blockSignals(true);
-
-    autoApplyObsCheck_->setChecked(s.autoApplyObsService);
-    autoStartObsCheck_->setChecked(s.autoStartObsStreaming);
-    obsStopBehaviorCombo_->setCurrentIndex(obsStopBehaviorCombo_->findData(static_cast<int>(s.obsStopBehavior)));
-    protocolCombo_->setCurrentIndex(protocolCombo_->findData(static_cast<int>(s.preferredProtocol)));
-
-    autoApplyObsCheck_->blockSignals(false);
-    autoStartObsCheck_->blockSignals(false);
-    obsStopBehaviorCombo_->blockSignals(false);
-    protocolCombo_->blockSignals(false);
-
-    refreshAccountUi();
-    refreshStreamUi();
+    refreshSummaryUi();
     updateLiveButtonUi();
 
     liveService_->fetchPartitions([this](bool ok, const QVector<AreaCategory> &, const QString &err) {
         if (!ok) {
             setStatus(QStringLiteral("分区加载失败: %1").arg(err), true);
-            return;
         }
-        const AccountInfo acc = userService_->currentAccount();
-        refreshPartitionsUi(acc.lastParentAreaName, acc.lastSubAreaName);
     });
 
     if (userService_->isLoggedIn()) {
@@ -271,88 +234,109 @@ void BiliLiveDock::loadInitialState()
                 setStatus(err, true);
                 return;
             }
-            refreshAccountUi();
-            onSyncRoomProfileClicked();
+            refreshSummaryUi();
+            liveService_->syncRoomProfile([this](bool syncOk, const RoomProfile &, const QString &syncErr) {
+                if (syncOk) {
+                    refreshSummaryUi();
+                    setStatus(QStringLiteral("已同步 B 站房间信息"));
+                } else {
+                    setStatus(syncErr, true);
+                }
+            });
         });
     }
 }
 
-void BiliLiveDock::refreshAccountUi()
+void BiliLiveDock::setAvatarPixmap(const QPixmap &src)
+{
+    avatarLabel_->setPixmap(makeCircularPixmap(src, kAvatarSize));
+}
+
+void BiliLiveDock::loadAvatarAsync(const QString &faceUrl)
+{
+    if (faceUrl.isEmpty()) {
+        loadedAvatarUrl_.clear();
+        setAvatarPixmap(QPixmap());
+        return;
+    }
+    if (faceUrl == loadedAvatarUrl_) {
+        return;
+    }
+    loadedAvatarUrl_ = faceUrl;
+    apiClient_->downloadBytes(faceUrl, [this, faceUrl](bool ok, const QByteArray &bytes, const QString &) {
+        if (!ok || faceUrl != loadedAvatarUrl_) {
+            return;
+        }
+        QPixmap pm;
+        if (pm.loadFromData(bytes)) {
+            setAvatarPixmap(pm);
+        }
+    });
+}
+
+QString BiliLiveDock::protocolDisplayName(StreamProtocol proto)
+{
+    switch (proto) {
+    case StreamProtocol::Rtmp2:
+        return QStringLiteral("RTMP-2 (备用)");
+    case StreamProtocol::Srt:
+        return QStringLiteral("SRT (低延迟)");
+    case StreamProtocol::Rtmp1:
+    default:
+        return QStringLiteral("RTMP-1 (默认)");
+    }
+}
+
+void BiliLiveDock::refreshSummaryUi()
 {
     const bool loggedIn = userService_->isLoggedIn();
     const AccountInfo acc = userService_->currentAccount();
+    const AppSettings settings = userService_->settings();
 
     if (loggedIn) {
-        accountLabel_->setText(QStringLiteral("<b>%1</b> (Lv.%2)<br/>房间号: %3").arg(acc.uname).arg(acc.level).arg(acc.roomId));
-        titleEdit_->setText(acc.lastTitle);
-        announcementEdit_->setText(acc.lastAnnouncement);
-        refreshPartitionsUi(acc.lastParentAreaName, acc.lastSubAreaName);
+        accountLabel_->setText(
+            QStringLiteral("<b>%1</b><br/><span style='color:#9aa0a6;font-size:11px;'>Lv.%2 · 房间 %3</span>")
+                .arg(acc.uname.toHtmlEscaped())
+                .arg(acc.level)
+                .arg(acc.roomId.toHtmlEscaped()));
+        loadAvatarAsync(acc.face);
+
+        const QString titleText = acc.lastTitle.isEmpty() ? QStringLiteral("未设置") : acc.lastTitle;
+        titleValueLabel_->setText(QStringLiteral("<span style='color:#9aa0a6;'>标题:</span> %1").arg(titleText.toHtmlEscaped()));
+
+        QString areaText = QStringLiteral("未设置");
+        if (!acc.lastParentAreaName.isEmpty() || !acc.lastSubAreaName.isEmpty()) {
+            areaText = QStringLiteral("%1 · %2").arg(acc.lastParentAreaName, acc.lastSubAreaName);
+        }
+        areaValueLabel_->setText(QStringLiteral("<span style='color:#9aa0a6;'>分区:</span> %1").arg(areaText.toHtmlEscaped()));
+
+        const QString annText = acc.lastAnnouncement.isEmpty() ? QStringLiteral("无") : acc.lastAnnouncement;
+        announcementValueLabel_->setText(QStringLiteral("<span style='color:#9aa0a6;'>公告:</span> %1").arg(annText.toHtmlEscaped()));
+
+        QString protoText = protocolDisplayName(settings.preferredProtocol);
+        if (lastStreamResult_.isSuccess()) {
+            protoText += QStringLiteral("（已获取推流码）");
+        }
+        protocolValueLabel_->setText(QStringLiteral("<span style='color:#9aa0a6;'>协议:</span> %1").arg(protoText.toHtmlEscaped()));
     } else {
-        accountLabel_->setText(QStringLiteral("未登录，请点击下方扫码登录"));
-        titleEdit_->clear();
-        announcementEdit_->clear();
+        accountLabel_->setText(QStringLiteral("未登录<br/><span style='color:#9aa0a6;font-size:11px;'>请扫码登录 B 站账号</span>"));
+        loadAvatarAsync(QString());
     }
 
     if (liveService_->isLive()) {
         liveBadgeLabel_->setText(QStringLiteral("直播中"));
-        liveBadgeLabel_->setStyleSheet("background: #d9534f; color: white; border-radius: 4px; padding: 2px 4px; font-weight: bold;");
+        liveBadgeLabel_->setStyleSheet("background: #d9534f; color: white; border-radius: 4px; padding: 2px 6px; font-weight: bold; font-size: 11px;");
     } else {
         liveBadgeLabel_->setText(QStringLiteral("未开播"));
-        liveBadgeLabel_->setStyleSheet("background: #555555; color: #dddddd; border-radius: 4px; padding: 2px 4px;");
+        liveBadgeLabel_->setStyleSheet("background: #555555; color: #dddddd; border-radius: 4px; padding: 2px 6px; font-size: 11px;");
     }
 
-    roomGroup_->setEnabled(loggedIn && !busy_);
-    toggleLiveBtn_->setEnabled(loggedIn && !busy_);
     loginBtn_->setVisible(!loggedIn);
+    infoGroup_->setVisible(loggedIn);
+    settingsBtn_->setEnabled(loggedIn && !busy_);
+    settingsBtn_->setVisible(loggedIn);
     accountMgrBtn_->setVisible(loggedIn || !userService_->allAccounts().isEmpty());
-}
-
-void BiliLiveDock::refreshPartitionsUi(const QString &selectParent, const QString &selectSub)
-{
-    const auto &cats = liveService_->cachedPartitions();
-    if (cats.isEmpty()) return;
-
-    parentAreaCombo_->blockSignals(true);
-    parentAreaCombo_->clear();
-    for (const auto &cat : cats) {
-        parentAreaCombo_->addItem(cat.name);
-    }
-    int pIdx = selectParent.isEmpty() ? 0 : parentAreaCombo_->findText(selectParent);
-    if (pIdx < 0) pIdx = 0;
-    parentAreaCombo_->setCurrentIndex(pIdx);
-    parentAreaCombo_->blockSignals(false);
-
-    onParentAreaChanged(pIdx);
-    if (!selectSub.isEmpty()) {
-        const int sIdx = subAreaCombo_->findText(selectSub);
-        if (sIdx >= 0) {
-            subAreaCombo_->setCurrentIndex(sIdx);
-        }
-    }
-}
-
-void BiliLiveDock::onParentAreaChanged(int index)
-{
-    subAreaCombo_->clear();
-    const auto &cats = liveService_->cachedPartitions();
-    if (index < 0 || index >= cats.size()) return;
-    for (const auto &sub : cats[index].subAreas) {
-        subAreaCombo_->addItem(sub.name, sub.id);
-    }
-}
-
-void BiliLiveDock::refreshStreamUi()
-{
-    const bool hasStream = lastStreamResult_.isSuccess();
-    streamGroup_->setVisible(hasStream);
-    if (!hasStream) return;
-
-    const StreamEndpoint ep = currentSelectedEndpoint();
-    serverEdit_->setText(ep.addr.isEmpty() ? QStringLiteral("当前协议无可用地址") : ep.addr);
-    keyEdit_->setText(ep.code);
-    copyServerBtn_->setEnabled(!ep.addr.isEmpty());
-    copyKeyBtn_->setEnabled(!ep.code.isEmpty());
-    applyObsBtn_->setEnabled(ep.isValid());
+    toggleLiveBtn_->setEnabled(loggedIn && !busy_);
 }
 
 void BiliLiveDock::updateLiveButtonUi()
@@ -370,7 +354,7 @@ void BiliLiveDock::setBusy(bool busy)
 {
     busy_ = busy;
     const bool loggedIn = userService_->isLoggedIn();
-    roomGroup_->setEnabled(loggedIn && !busy_);
+    settingsBtn_->setEnabled(loggedIn && !busy_);
     toggleLiveBtn_->setEnabled(loggedIn && !busy_);
 }
 
@@ -380,18 +364,27 @@ void BiliLiveDock::setStatus(const QString &text, bool isError)
     statusLabel_->setStyleSheet(isError ? "color: #ff6b6b; font-size: 11px;" : "color: #888888; font-size: 11px;");
 }
 
-StreamEndpoint BiliLiveDock::currentSelectedEndpoint() const
+StreamEndpoint BiliLiveDock::selectEndpointForProtocol(StreamProtocol proto, StreamProtocol *actualProtoOut) const
 {
-    const auto proto = static_cast<StreamProtocol>(protocolCombo_->currentData().toInt());
+    StreamEndpoint ep;
     switch (proto) {
     case StreamProtocol::Rtmp2:
-        return lastStreamResult_.rtmp2;
+        ep = lastStreamResult_.rtmp2;
+        break;
     case StreamProtocol::Srt:
-        return lastStreamResult_.srt;
+        ep = lastStreamResult_.srt;
+        break;
     case StreamProtocol::Rtmp1:
     default:
-        return lastStreamResult_.rtmp1;
+        ep = lastStreamResult_.rtmp1;
+        break;
     }
+    if (ep.isValid()) {
+        if (actualProtoOut) *actualProtoOut = proto;
+        return ep;
+    }
+    if (actualProtoOut) *actualProtoOut = StreamProtocol::Rtmp1;
+    return lastStreamResult_.rtmp1;
 }
 
 void BiliLiveDock::onLoginClicked()
@@ -406,59 +399,16 @@ void BiliLiveDock::onManageAccountClicked()
 {
     AccountDialog dlg(userService_, authService_, this);
     dlg.exec();
+    refreshSummaryUi();
 }
 
-void BiliLiveDock::onSyncRoomProfileClicked()
+void BiliLiveDock::onOpenSettingsClicked()
 {
     if (!userService_->isLoggedIn()) return;
-    setStatus(QStringLiteral("正在同步房间信息..."));
-    liveService_->syncRoomProfile([this](bool ok, const RoomProfile &profile, const QString &err) {
-        if (!ok) {
-            setStatus(err, true);
-            return;
-        }
-        titleEdit_->setText(profile.title);
-        announcementEdit_->setText(profile.announcement);
-        if (!profile.parentAreaName.isEmpty()) {
-            refreshPartitionsUi(profile.parentAreaName, profile.subAreaName);
-        }
-        setStatus(QStringLiteral("已同步 B 站房间标题、公告与分区"));
-    });
-}
-
-void BiliLiveDock::onUpdateTitleClicked()
-{
-    const QString title = titleEdit_->text().trimmed();
-    if (title.isEmpty()) {
-        setStatus(QStringLiteral("直播标题不能为空"), true);
-        return;
-    }
-    setStatus(QStringLiteral("正在更新标题..."));
-    liveService_->updateTitle(title, [this](bool ok, const QString &msg) {
-        setStatus(msg, !ok);
-    });
-}
-
-void BiliLiveDock::onUpdateAnnouncementClicked()
-{
-    setStatus(QStringLiteral("正在更新主播公告..."));
-    liveService_->updateAnnouncement(announcementEdit_->text().trimmed(), [this](bool ok, const QString &msg) {
-        setStatus(msg, !ok);
-    });
-}
-
-void BiliLiveDock::onUpdateAreaClicked()
-{
-    const QString pName = parentAreaCombo_->currentText();
-    const QString sName = subAreaCombo_->currentText();
-    if (pName.isEmpty() || sName.isEmpty()) {
-        setStatus(QStringLiteral("请先选择完整的主/子分区"), true);
-        return;
-    }
-    setStatus(QStringLiteral("正在更新分区..."));
-    liveService_->updateArea(pName, sName, [this](bool ok, const QString &msg) {
-        setStatus(msg, !ok);
-    });
+    RoomSettingsDialog dlg(userService_, liveService_, obsBridge_, lastStreamResult_, this);
+    connect(&dlg, &RoomSettingsDialog::profileOrSettingsUpdated, this, &BiliLiveDock::refreshSummaryUi);
+    dlg.exec();
+    refreshSummaryUi();
 }
 
 void BiliLiveDock::onToggleLiveClicked()
@@ -475,7 +425,7 @@ void BiliLiveDock::onToggleLiveClicked()
             setBusy(false);
             if (ok) {
                 lastStreamResult_ = StartLiveResult{};
-                refreshStreamUi();
+                refreshSummaryUi();
             }
             setStatus(msg, !ok);
         });
@@ -487,11 +437,14 @@ void BiliLiveDock::onToggleLiveClicked()
 
 void BiliLiveDock::performStartLiveFlow()
 {
+    const AccountInfo acc = userService_->currentAccount();
+    if (!acc.isValid()) return;
+
     setBusy(true);
-    const QString title = titleEdit_->text().trimmed();
-    const QString announcement = announcementEdit_->text().trimmed();
-    const QString pName = parentAreaCombo_->currentText();
-    const QString sName = subAreaCombo_->currentText();
+    const QString title = acc.lastTitle.trimmed();
+    const QString announcement = acc.lastAnnouncement.trimmed();
+    const QString pName = acc.lastParentAreaName;
+    const QString sName = acc.lastSubAreaName;
 
     auto doStartLive = [this, pName, sName]() {
         setStatus(QStringLiteral("正在请求 B 站开播与推流码..."));
@@ -499,21 +452,17 @@ void BiliLiveDock::performStartLiveFlow()
             setBusy(false);
             if (res.isSuccess()) {
                 lastStreamResult_ = res;
-                refreshStreamUi();
+                refreshSummaryUi();
 
+                const AppSettings s = userService_->settings();
                 QString statusMsg = QStringLiteral("开播成功！已获取推流码");
-                if (autoApplyObsCheck_->isChecked()) {
-                    const auto proto = static_cast<StreamProtocol>(protocolCombo_->currentData().toInt());
-                    StreamEndpoint ep = currentSelectedEndpoint();
-                    StreamProtocol appliedProto = proto;
-                    if (!ep.isValid() && res.rtmp1.isValid()) {
-                        ep = res.rtmp1;
-                        appliedProto = StreamProtocol::Rtmp1;
-                    }
+                if (s.autoApplyObsService) {
+                    StreamProtocol appliedProto = s.preferredProtocol;
+                    const StreamEndpoint ep = selectEndpointForProtocol(s.preferredProtocol, &appliedProto);
                     QString applyErr;
                     if (obsBridge_->applyStreamEndpoint(appliedProto, ep, &applyErr)) {
                         statusMsg += QStringLiteral("并写入 OBS 推流设置");
-                        if (autoStartObsCheck_->isChecked()) {
+                        if (s.autoStartObsStreaming) {
                             obsBridge_->startObsStreaming();
                             statusMsg += QStringLiteral("，已启动 OBS 推流");
                         }
@@ -560,58 +509,6 @@ void BiliLiveDock::performStartLiveFlow()
     }
 }
 
-void BiliLiveDock::onProtocolChanged(int)
-{
-    onSettingsChanged();
-    refreshStreamUi();
-}
-
-void BiliLiveDock::onCopyServerClicked()
-{
-    const StreamEndpoint ep = currentSelectedEndpoint();
-    if (!ep.addr.isEmpty()) {
-        QApplication::clipboard()->setText(ep.addr);
-        setStatus(QStringLiteral("已复制服务器地址"));
-    }
-}
-
-void BiliLiveDock::onCopyKeyClicked()
-{
-    const StreamEndpoint ep = currentSelectedEndpoint();
-    if (!ep.code.isEmpty()) {
-        QApplication::clipboard()->setText(ep.code);
-        setStatus(QStringLiteral("已复制推流码"));
-    }
-}
-
-void BiliLiveDock::onToggleKeyVisibilityClicked()
-{
-    showStreamKey_ = !showStreamKey_;
-    keyEdit_->setEchoMode(showStreamKey_ ? QLineEdit::Normal : QLineEdit::Password);
-    toggleKeyBtn_->setText(showStreamKey_ ? QStringLiteral("隐藏") : QStringLiteral("显示"));
-}
-
-void BiliLiveDock::onApplyToObsClicked()
-{
-    const auto proto = static_cast<StreamProtocol>(protocolCombo_->currentData().toInt());
-    QString err;
-    if (obsBridge_->applyStreamEndpoint(proto, currentSelectedEndpoint(), &err)) {
-        setStatus(QStringLiteral("已将当前推流协议写入 OBS 推流设置"));
-    } else {
-        setStatus(err, true);
-    }
-}
-
-void BiliLiveDock::onSettingsChanged()
-{
-    AppSettings s;
-    s.autoApplyObsService = autoApplyObsCheck_->isChecked();
-    s.autoStartObsStreaming = autoStartObsCheck_->isChecked();
-    s.obsStopBehavior = static_cast<ObsStopBehavior>(obsStopBehaviorCombo_->currentData().toInt());
-    s.preferredProtocol = static_cast<StreamProtocol>(protocolCombo_->currentData().toInt());
-    userService_->saveSettings(s);
-}
-
 void BiliLiveDock::onObsStreamingStopped()
 {
     if (stoppingViaPlugin_ || !liveService_->isLive()) {
@@ -640,7 +537,7 @@ void BiliLiveDock::onObsStreamingStopped()
     liveService_->stopLive([this](bool ok, const QString &msg) {
         if (ok) {
             lastStreamResult_ = StartLiveResult{};
-            refreshStreamUi();
+            refreshSummaryUi();
         }
         setStatus(msg, !ok);
     });

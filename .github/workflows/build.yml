@@ -1,0 +1,134 @@
+name: Build OLiveTools OBS Plugin
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  protocol-tests:
+    name: Protocol Unit Tests (Ubuntu)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure & Build Tests
+        run: |
+          cmake --preset tests-only
+          cmake --build --preset tests-only
+          ctest --test-dir build_tests --output-on-failure
+
+  build-windows:
+    name: Build OBS Plugin (Windows x64)
+    runs-on: windows-2022
+    env:
+      OBS_STUDIO_VERSION: "31.0.0"
+      OBS_DEPS_VERSION: "2024-09-12"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC Developer Shell
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Download OBS Studio & Qt6 Dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force .deps | Out-Null
+          $obsUrl = "https://github.com/obsproject/obs-studio/releases/download/$env:OBS_STUDIO_VERSION/OBS-Studio-$env:OBS_STUDIO_VERSION-Windows.zip"
+          $qtUrl = "https://github.com/obsproject/obs-deps/releases/download/$env:OBS_DEPS_VERSION/windows-deps-qt6-$env:OBS_DEPS_VERSION-x64.zip"
+          $srcUrl = "https://github.com/obsproject/obs-studio/archive/refs/tags/$env:OBS_STUDIO_VERSION.zip"
+
+          Write-Host "Downloading Qt6 deps..."
+          curl.exe -sSL -o .deps/qt6.zip $qtUrl
+          7z x .deps/qt6.zip -o.deps/qt6 -y | Out-Null
+
+          Write-Host "Downloading OBS Studio binaries & headers..."
+          curl.exe -sSL -o .deps/obs-bin.zip $obsUrl
+          7z x .deps/obs-bin.zip -o.deps/obs-bin -y | Out-Null
+
+          curl.exe -sSL -o .deps/obs-src.zip $srcUrl
+          7z x .deps/obs-src.zip -o.deps/obs-src -y | Out-Null
+
+      - name: Generate Import Libraries & obsconfig.h
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force .deps/obs-sdk/lib | Out-Null
+          New-Item -ItemType Directory -Force .deps/obs-sdk/include | Out-Null
+
+          # Generate minimal obsconfig.h for OBS 31.0.0
+          @"
+          #pragma once
+          #define OBS_VERSION "31.0.0"
+          #define OBS_DATA_PATH "../../data"
+          #define OBS_INSTALL_PREFIX ""
+          #define OBS_PLUGIN_DESTINATION "obs-plugins/64bit"
+          #define OBS_RELATIVE_PREFIX "../../"
+          #define OBS_UNIX_STRUCTURE 0
+          #define HAVE_DBUS 0
+          #define HAVE_PULSEAUDIO 0
+          "@ | Out-File -Encoding ascii .deps/obs-sdk/include/obsconfig.h
+
+          function New-ImportLib($dllPath, $libPath) {
+            $defPath = [System.IO.Path]::ChangeExtension($libPath, ".def")
+            $exports = dumpbin /EXPORTS $dllPath
+            $lines = @("LIBRARY $([System.IO.Path]::GetFileName($dllPath))", "EXPORTS")
+            $inTable = $false
+            foreach ($line in $exports) {
+              if ($line -match "^\s+ordinal\s+hint") { $inTable = $true; continue }
+              if ($inTable -and $line -match "^\s+Summary") { break }
+              if ($inTable -and $line -match "^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(\S+)") {
+                $sym = $Matches[1]
+                if ($sym -notmatch "^\[") {
+                  $lines += "  $sym"
+                }
+              }
+            }
+            $lines | Out-File -Encoding ascii $defPath
+            lib /DEF:$defPath /OUT:$libPath /MACHINE:X64
+          }
+
+          New-ImportLib ".deps/obs-bin/bin/64bit/obs.dll" ".deps/obs-sdk/lib/obs.lib"
+          New-ImportLib ".deps/obs-bin/bin/64bit/obs-frontend-api.dll" ".deps/obs-sdk/lib/obs-frontend-api.lib"
+          Get-Item .deps/obs-sdk/lib/*.lib | Select-Object Name, Length
+
+      - name: Configure, Build & Test OBS Plugin
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pwdPath = (Get-Location).Path -replace '\\', '/'
+          $obsSrc = "$pwdPath/.deps/obs-src/obs-studio-$env:OBS_STUDIO_VERSION"
+          $qtRoot = (Get-ChildItem -Directory .deps/qt6 | Where-Object { Test-Path "$($_.FullName)/lib/cmake/Qt6" } | Select-Object -First 1).FullName
+          if (-not $qtRoot) { $qtRoot = "$pwdPath/.deps/qt6" }
+          $qtRoot = $qtRoot -replace '\\', '/'
+
+          $frontendApiInc = if (Test-Path "$obsSrc/frontend/api/obs-frontend-api.h") { "$obsSrc/frontend/api" } else { "$obsSrc/UI/obs-frontend-api" }
+          $obsIncludes = "$pwdPath/.deps/obs-sdk/include;$obsSrc/libobs;$frontendApiInc"
+          $obsLibs = "$pwdPath/.deps/obs-sdk/lib/obs.lib;$pwdPath/.deps/obs-sdk/lib/obs-frontend-api.lib"
+
+          cmake --preset windows-x64 `
+            -DCMAKE_PREFIX_PATH="$qtRoot" `
+            -DOBS_INCLUDE_DIRS="$obsIncludes" `
+            -DOBS_LIBRARIES="$obsLibs"
+
+          cmake --build --preset windows-x64-relwithdebinfo
+          ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
+          cmake --install build_x64 --config RelWithDebInfo
+
+      - name: Package Windows Plugin Artifact
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          7z a OLiveTools-windows-x64.zip ./release/windows-x64/*
+          Get-Item OLiveTools-windows-x64.zip | Select-Object Name, Length
+
+      - name: Upload Windows Plugin Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OLiveTools-windows-x64
+          path: OLiveTools-windows-x64.zip
+          if-no-files-found: error

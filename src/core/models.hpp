@@ -1,0 +1,88 @@
+#pragma once
+
+#include <QMap>
+#include <QMetaType>
+#include <QString>
+#include <QStringList>
+#include <QVector>
+
+namespace olivetools {
+
+enum class StreamProtocol {
+    Rtmp1 = 0,
+    Rtmp2 = 1,
+    Srt = 2,
+};
+
+enum class ObsStopBehavior {
+    Confirm = 0, // 弹窗二次确认后再关闭 B 站直播间（默认）
+    AutoStop = 1, // 自动关闭 B 站直播间
+    Manual = 2,   // 不联动，仅手动关播
+};
+
+struct AccountInfo {
+    QString uid;
+    QString uname;
+    QString face;
+    QString cookie;
+    QString roomId;
+    QString csrf;
+    int level = 0;
+
+    QString lastTitle;
+    QString lastAnnouncement;
+    QString lastAreaId;
+    QString lastParentAreaName;
+    QString lastSubAreaName;
+
+    bool isValid() const { return !uid.isEmpty() && !cookie.isEmpty(); }
+};
+
+struct RoomProfile {
+    QString title;
+    QString announcement;
+    QString areaId;
+    QString parentAreaName;
+    QString subAreaName;
+    bool isLive = false;
+};
+
+struct StreamEndpoint {
+    QString addr;
+    QString code;
+
+    bool isValid() const { return !addr.isEmpty() && !code.isEmpty(); }
+};
+
+struct StartLiveResult {
+    int code = -1;
+    QString message;
+    QString faceVerifyQrUrl; // code == 60024 or 60043
+    StreamEndpoint rtmp1;
+    StreamEndpoint rtmp2;
+    StreamEndpoint srt;
+
+    bool isSuccess() const { return code == 0; }
+    bool needsFaceVerify() const { return code == 60024 || code == 60043; }
+};
+
+struct AppSettings {
+    bool autoApplyObsService = true;
+    bool autoStartObsStreaming = false;
+    ObsStopBehavior obsStopBehavior = ObsStopBehavior::Confirm;
+    StreamProtocol preferredProtocol = StreamProtocol::Rtmp1;
+};
+
+struct AreaSubItem {
+    QString id;
+    QString name;
+};
+
+struct AreaCategory {
+    QString name;
+    QVector<AreaSubItem> subAreas;
+};
+
+} // namespace olivetools
+
+Q_DECLARE_METATYPE(olivetools::AccountInfo)

@@ -47,7 +47,7 @@ bool ConfigStore::load()
     currentUid_ = root.value("current_uid").toString();
 
     const QJsonObject usersObj = root.value("users").toObject();
-    for (auto it = usersObj.cbegin(); it != usersObj.cend(); ++it) {
+    for (auto it = usersObj.constBegin(); it != usersObj.constEnd(); ++it) {
         if (!it.value().isObject()) continue;
         const QJsonObject u = it.value().toObject();
         AccountInfo acc;

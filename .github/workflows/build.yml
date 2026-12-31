@@ -114,10 +114,16 @@ jobs:
             -DCMAKE_PREFIX_PATH="$qtRoot" `
             -DOBS_INCLUDE_DIRS="$obsIncludes" `
             -DOBS_LIBRARIES="$obsLibs"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           cmake --build --preset windows-x64-relwithdebinfo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           cmake --install build_x64 --config RelWithDebInfo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package Windows Plugin Artifact
         shell: pwsh

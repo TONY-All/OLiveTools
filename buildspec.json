@@ -1,7 +1,7 @@
 {
   "name": "olivetools",
   "displayName": "OLiveTools (B站直播助手)",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "author": "OLiveTools",
   "website": "https://github.com/ChaceQC/bilibili_live_stream_code",
   "dependencies": {

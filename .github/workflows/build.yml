@@ -44,14 +44,14 @@ jobs:
 
           Write-Host "Downloading Qt6 deps..."
           curl.exe -sSL -o .deps/qt6.zip $qtUrl
-          7z x .deps/qt6.zip -o.deps/qt6 -y | Out-Null
+          7z x .deps/qt6.zip "-o.deps/qt6" -y | Out-Null
 
           Write-Host "Downloading OBS Studio binaries & headers..."
           curl.exe -sSL -o .deps/obs-bin.zip $obsUrl
-          7z x .deps/obs-bin.zip -o.deps/obs-bin -y | Out-Null
+          7z x .deps/obs-bin.zip "-o.deps/obs-bin" -y | Out-Null
 
           curl.exe -sSL -o .deps/obs-src.zip $srcUrl
-          7z x .deps/obs-src.zip -o.deps/obs-src -y | Out-Null
+          7z x .deps/obs-src.zip "-o.deps/obs-src" -y | Out-Null
 
       - name: Generate Import Libraries & obsconfig.h
         shell: pwsh

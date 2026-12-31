@@ -7,6 +7,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSpinBox>
 
 #include "core/models.hpp"
 
@@ -72,6 +73,7 @@ private:
     QCheckBox *autoApplyObsCheck_ = nullptr;
     QCheckBox *autoStartObsCheck_ = nullptr;
     QComboBox *obsStopBehaviorCombo_ = nullptr;
+    QSpinBox *stopDelaySpin_ = nullptr;
     QComboBox *protocolCombo_ = nullptr;
 
     QGroupBox *streamGroup_ = nullptr;

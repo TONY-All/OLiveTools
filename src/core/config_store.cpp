@@ -83,6 +83,8 @@ bool ConfigStore::load()
         if (proto >= 0 && proto <= 2) {
             settings_.preferredProtocol = static_cast<StreamProtocol>(proto);
         }
+        const int delaySec = sObj.value("stop_live_delay_seconds").toInt(10);
+        settings_.stopLiveDelaySeconds = qBound(0, delaySec, 60);
     }
 
     return true;
@@ -129,6 +131,7 @@ bool ConfigStore::save() const
     sObj["auto_start_obs_streaming"] = settings_.autoStartObsStreaming;
     sObj["obs_stop_behavior"] = static_cast<int>(settings_.obsStopBehavior);
     sObj["preferred_protocol"] = static_cast<int>(settings_.preferredProtocol);
+    sObj["stop_live_delay_seconds"] = settings_.stopLiveDelaySeconds;
 
     QJsonObject root;
     root["current_uid"] = currentUid_;

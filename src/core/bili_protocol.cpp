@@ -298,6 +298,16 @@ std::string composeSrtUrl(const std::string &addr, const std::string &code)
     return addr + (addr.find('?') == std::string::npos ? "?streamid=" : "&streamid=") + code;
 }
 
+bool isStandardSrtUrl(const std::string &addr)
+{
+    if (addr.size() < 6) return false;
+    std::string prefix = addr.substr(0, 6);
+    for (char &c : prefix) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return prefix == "srt://";
+}
+
 std::string buildFaceVerifyUrl60043(const std::string &uid)
 {
     return "https://www.bilibili.com/blackboard/live/face-auth-middle.html?source_event=400&mid=" + uid;

@@ -10,6 +10,7 @@
 
 #include "core/auth_service.hpp"
 #include "core/bili_api_client.hpp"
+#include "core/bili_protocol.hpp"
 #include "core/config_store.hpp"
 #include "core/live_service.hpp"
 #include "core/obs_stream_bridge.hpp"
@@ -62,9 +63,22 @@ BiliLiveDock::BiliLiveDock(const QString &configPath, QWidget *parent)
       userService_(new UserService(apiClient_, configStore_.get(), this)),
       authService_(new AuthService(apiClient_, userService_, this)),
       liveService_(new LiveService(apiClient_, userService_, this)),
-      obsBridge_(new ObsStreamBridge(this))
+      obsBridge_(new ObsStreamBridge(this)),
+      stopDelayTimer_(new QTimer(this))
 {
     buildUi();
+
+    stopDelayTimer_->setInterval(1000);
+    connect(stopDelayTimer_, &QTimer::timeout, this, [this]() {
+        --stopDelayRemainingSec_;
+        if (stopDelayRemainingSec_ <= 0) {
+            stopDelayTimer_->stop();
+            executeStopLiveNow();
+        } else {
+            updateLiveButtonUi();
+            setStatus(QStringLiteral("推流已结束，将在 %1 秒后关闭 B 站直播间（可点击按钮立即关播）").arg(stopDelayRemainingSec_));
+        }
+    });
 
     connect(userService_, &UserService::accountChanged, this, [this](const AccountInfo &) {
         lastStreamResult_ = StartLiveResult{};
@@ -341,7 +355,10 @@ void BiliLiveDock::refreshSummaryUi()
 
 void BiliLiveDock::updateLiveButtonUi()
 {
-    if (liveService_->isLive()) {
+    if (stopDelayTimer_ && stopDelayTimer_->isActive() && stopDelayRemainingSec_ > 0) {
+        toggleLiveBtn_->setText(QStringLiteral("⏹ 立即关播 (%1s)").arg(stopDelayRemainingSec_));
+        toggleLiveBtn_->setStyleSheet("QPushButton { background-color: #e67e22; color: white; font-weight: bold; border-radius: 4px; }");
+    } else if (liveService_->isLive()) {
         toggleLiveBtn_->setText(QStringLiteral("⏹ 停止直播"));
         toggleLiveBtn_->setStyleSheet("QPushButton { background-color: #d9534f; color: white; font-weight: bold; border-radius: 4px; }");
     } else {
@@ -364,15 +381,24 @@ void BiliLiveDock::setStatus(const QString &text, bool isError)
     statusLabel_->setStyleSheet(isError ? "color: #ff6b6b; font-size: 11px;" : "color: #888888; font-size: 11px;");
 }
 
-StreamEndpoint BiliLiveDock::selectEndpointForProtocol(StreamProtocol proto, StreamProtocol *actualProtoOut) const
+StreamEndpoint BiliLiveDock::selectEndpointForProtocol(
+    StreamProtocol proto,
+    StreamProtocol *actualProtoOut,
+    bool *fellBackFromProprietarySrt) const
 {
+    if (fellBackFromProprietarySrt) *fellBackFromProprietarySrt = false;
+
     StreamEndpoint ep;
     switch (proto) {
     case StreamProtocol::Rtmp2:
         ep = lastStreamResult_.rtmp2;
         break;
     case StreamProtocol::Srt:
-        ep = lastStreamResult_.srt;
+        if (lastStreamResult_.srt.isValid() && protocol::isStandardSrtUrl(lastStreamResult_.srt.addr.toStdString())) {
+            ep = lastStreamResult_.srt;
+        } else if (lastStreamResult_.srt.isValid() && fellBackFromProprietarySrt) {
+            *fellBackFromProprietarySrt = true;
+        }
         break;
     case StreamProtocol::Rtmp1:
     default:
@@ -411,24 +437,60 @@ void BiliLiveDock::onOpenSettingsClicked()
     refreshSummaryUi();
 }
 
+void BiliLiveDock::cancelPendingStopDelay()
+{
+    if (stopDelayTimer_ && stopDelayTimer_->isActive()) {
+        stopDelayTimer_->stop();
+    }
+    stopDelayRemainingSec_ = 0;
+    updateLiveButtonUi();
+}
+
+void BiliLiveDock::scheduleDelayedStopLive(int delaySeconds)
+{
+    if (delaySeconds <= 0) {
+        executeStopLiveNow();
+        return;
+    }
+    stopDelayRemainingSec_ = delaySeconds;
+    stopDelayTimer_->start();
+    updateLiveButtonUi();
+    setStatus(QStringLiteral("推流已结束，将在 %1 秒后关闭 B 站直播间（可点击按钮立即关播）").arg(stopDelayRemainingSec_));
+}
+
+void BiliLiveDock::executeStopLiveNow()
+{
+    cancelPendingStopDelay();
+    setBusy(true);
+    setStatus(QStringLiteral("正在关闭 B 站直播间..."));
+    liveService_->stopLive([this](bool ok, const QString &msg) {
+        stoppingViaPlugin_ = false;
+        setBusy(false);
+        if (ok) {
+            lastStreamResult_ = StartLiveResult{};
+            refreshSummaryUi();
+        }
+        setStatus(msg, !ok);
+    });
+}
+
 void BiliLiveDock::onToggleLiveClicked()
 {
+    // 若正在关播倒计时中，再次点击则立即关播
+    if (stopDelayTimer_ && stopDelayTimer_->isActive()) {
+        executeStopLiveNow();
+        return;
+    }
+
     if (liveService_->isLive()) {
-        setBusy(true);
-        setStatus(QStringLiteral("正在关闭 B 站直播间..."));
-        stoppingViaPlugin_ = true;
         if (obsBridge_->isObsStreaming()) {
+            stoppingViaPlugin_ = true;
             obsBridge_->stopObsStreaming();
+            const int delaySec = userService_->settings().stopLiveDelaySeconds;
+            scheduleDelayedStopLive(delaySec);
+        } else {
+            executeStopLiveNow();
         }
-        liveService_->stopLive([this](bool ok, const QString &msg) {
-            stoppingViaPlugin_ = false;
-            setBusy(false);
-            if (ok) {
-                lastStreamResult_ = StartLiveResult{};
-                refreshSummaryUi();
-            }
-            setStatus(msg, !ok);
-        });
         return;
     }
 
@@ -458,10 +520,13 @@ void BiliLiveDock::performStartLiveFlow()
                 QString statusMsg = QStringLiteral("开播成功！已获取推流码");
                 if (s.autoApplyObsService) {
                     StreamProtocol appliedProto = s.preferredProtocol;
-                    const StreamEndpoint ep = selectEndpointForProtocol(s.preferredProtocol, &appliedProto);
+                    bool fellBackFromSrt = false;
+                    const StreamEndpoint ep = selectEndpointForProtocol(s.preferredProtocol, &appliedProto, &fellBackFromSrt);
                     QString applyErr;
                     if (obsBridge_->applyStreamEndpoint(appliedProto, ep, &applyErr)) {
-                        statusMsg += QStringLiteral("并写入 OBS 推流设置");
+                        statusMsg += fellBackFromSrt
+                                         ? QStringLiteral("（SRT 为私有 rtmpsrt://，已自动回退 RTMP-1 写入 OBS）")
+                                         : QStringLiteral("并写入 OBS 推流设置");
                         if (s.autoStartObsStreaming) {
                             obsBridge_->startObsStreaming();
                             statusMsg += QStringLiteral("，已启动 OBS 推流");
@@ -533,18 +598,13 @@ void BiliLiveDock::onObsStreamingStopped()
         }
     }
 
-    setStatus(QStringLiteral("正在同步关闭 B 站直播间..."));
-    liveService_->stopLive([this](bool ok, const QString &msg) {
-        if (ok) {
-            lastStreamResult_ = StartLiveResult{};
-            refreshSummaryUi();
-        }
-        setStatus(msg, !ok);
-    });
+    const int delaySec = userService_->settings().stopLiveDelaySeconds;
+    scheduleDelayedStopLive(delaySec);
 }
 
 void BiliLiveDock::onObsExiting()
 {
+    cancelPendingStopDelay();
     if (liveService_->isLive()) {
         liveService_->stopLive(nullptr);
     }

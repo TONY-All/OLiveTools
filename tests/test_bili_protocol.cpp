@@ -59,6 +59,9 @@ static void testComposeSrtUrl()
            "srt://example.com:9000?latency=200&streamid=abc");
     assert(composeSrtUrl("srt://example.com:9000", "raw_stream_id") ==
            "srt://example.com:9000?streamid=raw_stream_id");
+    assert(isStandardSrtUrl("srt://example.com:9000"));
+    assert(!isStandardSrtUrl("rtmpsrt://live-push.bilivideo.com/live-bvc/"));
+    assert(!isStandardSrtUrl("rtmp://live-push.bilivideo.com/live-bvc/"));
 }
 
 static void testFaceVerifyUrl60043()

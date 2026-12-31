@@ -71,6 +71,7 @@ struct AppSettings {
     bool autoStartObsStreaming = false;
     ObsStopBehavior obsStopBehavior = ObsStopBehavior::Confirm;
     StreamProtocol preferredProtocol = StreamProtocol::Rtmp1;
+    int stopLiveDelaySeconds = 10; // 推流结束后延迟关播秒数（避免末尾画面截断）
 };
 
 struct AreaSubItem {

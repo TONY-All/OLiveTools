@@ -118,10 +118,16 @@ void RoomSettingsDialog::buildUi()
     obsStopBehaviorCombo_->addItem(QStringLiteral("不联动（仅手动点击停播）"), static_cast<int>(ObsStopBehavior::Manual));
     linkForm->addRow(QStringLiteral("OBS 停止推流时:"), obsStopBehaviorCombo_);
 
+    stopDelaySpin_ = new QSpinBox(linkGroup);
+    stopDelaySpin_->setRange(0, 60);
+    stopDelaySpin_->setSuffix(QStringLiteral(" 秒"));
+    stopDelaySpin_->setToolTip(QStringLiteral("停止 OBS 推流后延迟指定秒数再关闭 B 站直播间，避免直播画面延迟导致末尾内容被截断"));
+    linkForm->addRow(QStringLiteral("停播延迟缓冲:"), stopDelaySpin_);
+
     protocolCombo_ = new QComboBox(linkGroup);
     protocolCombo_->addItem(QStringLiteral("RTMP-1 (默认)"), static_cast<int>(StreamProtocol::Rtmp1));
     protocolCombo_->addItem(QStringLiteral("RTMP-2 (备用)"), static_cast<int>(StreamProtocol::Rtmp2));
-    protocolCombo_->addItem(QStringLiteral("SRT (低延迟)"), static_cast<int>(StreamProtocol::Srt));
+    protocolCombo_->addItem(QStringLiteral("SRT (仅标准 srt:// 可用)"), static_cast<int>(StreamProtocol::Srt));
     linkForm->addRow(QStringLiteral("首选推流协议:"), protocolCombo_);
 
     linkLayout->addLayout(linkForm);
@@ -130,6 +136,7 @@ void RoomSettingsDialog::buildUi()
     connect(autoApplyObsCheck_, &QCheckBox::toggled, this, &RoomSettingsDialog::onSettingsChanged);
     connect(autoStartObsCheck_, &QCheckBox::toggled, this, &RoomSettingsDialog::onSettingsChanged);
     connect(obsStopBehaviorCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &RoomSettingsDialog::onSettingsChanged);
+    connect(stopDelaySpin_, QOverload<int>::of(&QSpinBox::valueChanged), this, &RoomSettingsDialog::onSettingsChanged);
     connect(protocolCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &RoomSettingsDialog::onProtocolChanged);
 
     // 3. 推流码详情（已开播时显示）
@@ -203,16 +210,19 @@ void RoomSettingsDialog::loadState()
     autoApplyObsCheck_->blockSignals(true);
     autoStartObsCheck_->blockSignals(true);
     obsStopBehaviorCombo_->blockSignals(true);
+    stopDelaySpin_->blockSignals(true);
     protocolCombo_->blockSignals(true);
 
     autoApplyObsCheck_->setChecked(s.autoApplyObsService);
     autoStartObsCheck_->setChecked(s.autoStartObsStreaming);
     obsStopBehaviorCombo_->setCurrentIndex(obsStopBehaviorCombo_->findData(static_cast<int>(s.obsStopBehavior)));
+    stopDelaySpin_->setValue(s.stopLiveDelaySeconds);
     protocolCombo_->setCurrentIndex(protocolCombo_->findData(static_cast<int>(s.preferredProtocol)));
 
     autoApplyObsCheck_->blockSignals(false);
     autoStartObsCheck_->blockSignals(false);
     obsStopBehaviorCombo_->blockSignals(false);
+    stopDelaySpin_->blockSignals(false);
     protocolCombo_->blockSignals(false);
 
     refreshStreamUi();
@@ -393,6 +403,7 @@ void RoomSettingsDialog::onSettingsChanged()
     s.autoApplyObsService = autoApplyObsCheck_->isChecked();
     s.autoStartObsStreaming = autoStartObsCheck_->isChecked();
     s.obsStopBehavior = static_cast<ObsStopBehavior>(obsStopBehaviorCombo_->currentData().toInt());
+    s.stopLiveDelaySeconds = stopDelaySpin_->value();
     s.preferredProtocol = static_cast<StreamProtocol>(protocolCombo_->currentData().toInt());
     userService_->saveSettings(s);
     setStatus(QStringLiteral("联动设置已保存"));

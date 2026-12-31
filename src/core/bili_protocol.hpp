@@ -30,6 +30,9 @@ std::string serializeCookies(const std::map<std::string, std::string> &cookies);
 // 拼接 SRT 完整推流 URL（用于 OBS rtmp_custom server 字段）
 std::string composeSrtUrl(const std::string &addr, const std::string &code);
 
+// 判断是否为标准 srt:// 协议（排除 B 站私有 rtmpsrt://）
+bool isStandardSrtUrl(const std::string &addr);
+
 // 构造 60043 人脸认证二维码 URL
 std::string buildFaceVerifyUrl60043(const std::string &uid);
 

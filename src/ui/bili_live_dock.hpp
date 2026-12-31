@@ -5,6 +5,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QString>
+#include <QTimer>
 #include <QWidget>
 
 #include <memory>
@@ -46,9 +47,12 @@ private:
     void setBusy(bool busy);
     void setStatus(const QString &text, bool isError = false);
     void performStartLiveFlow();
+    void scheduleDelayedStopLive(int delaySeconds);
+    void cancelPendingStopDelay();
+    void executeStopLiveNow();
 
     static QString protocolDisplayName(StreamProtocol proto);
-    StreamEndpoint selectEndpointForProtocol(StreamProtocol proto, StreamProtocol *actualProtoOut = nullptr) const;
+    StreamEndpoint selectEndpointForProtocol(StreamProtocol proto, StreamProtocol *actualProtoOut = nullptr, bool *fellBackFromProprietarySrt = nullptr) const;
 
     std::unique_ptr<ConfigStore> configStore_;
     BiliApiClient *apiClient_ = nullptr;
@@ -61,6 +65,8 @@ private:
     QString loadedAvatarUrl_;
     bool busy_ = false;
     bool stoppingViaPlugin_ = false;
+    QTimer *stopDelayTimer_ = nullptr;
+    int stopDelayRemainingSec_ = 0;
 
     // 1. Account summary
     QLabel *avatarLabel_ = nullptr;

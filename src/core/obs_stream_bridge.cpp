@@ -34,6 +34,12 @@ bool ObsStreamBridge::applyStreamEndpoint(StreamProtocol protocol, const StreamE
     QString server;
     QString key;
     if (protocol == StreamProtocol::Srt) {
+        if (!protocol::isStandardSrtUrl(endpoint.addr.toStdString())) {
+            if (errorOut) {
+                *errorOut = QStringLiteral("B 站返回的 SRT 地址为私有协议（rtmpsrt://，仅官方直播姬支持），OBS 原生不支持，请使用 RTMP-1 或 RTMP-2");
+            }
+            return false;
+        }
         server = QString::fromStdString(protocol::composeSrtUrl(endpoint.addr.toStdString(), endpoint.code.toStdString()));
         key.clear();
     } else {

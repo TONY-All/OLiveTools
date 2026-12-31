@@ -131,6 +131,7 @@ QString BiliLiveDock::mutedTextHex() const
 
 void BiliLiveDock::buildUi()
 {
+    setAttribute(Qt::WA_StyledBackground, true);
     setMinimumWidth(180);
     setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
 

@@ -104,6 +104,10 @@ if(BUILD_OBS_PLUGIN)
         )
     endif()
 
+    if(WIN32)
+        target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE winhttp)
+    endif()
+
     set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES
         PREFIX ""
         OUTPUT_NAME "olivetools"

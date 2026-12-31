@@ -80,8 +80,10 @@ bool ConfigStore::load()
             settings_.obsStopBehavior = static_cast<ObsStopBehavior>(stopBehavior);
         }
         const int proto = sObj.value("preferred_protocol").toInt(static_cast<int>(StreamProtocol::Rtmp1));
-        if (proto >= 0 && proto <= 2) {
+        if (proto == static_cast<int>(StreamProtocol::Rtmp1) || proto == static_cast<int>(StreamProtocol::Rtmp2)) {
             settings_.preferredProtocol = static_cast<StreamProtocol>(proto);
+        } else {
+            settings_.preferredProtocol = StreamProtocol::Rtmp1;
         }
         const int delaySec = sObj.value("stop_live_delay_seconds").toInt(10);
         settings_.stopLiveDelaySeconds = qBound(0, delaySec, 60);

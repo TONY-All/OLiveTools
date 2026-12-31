@@ -127,8 +127,7 @@ void RoomSettingsDialog::buildUi()
     protocolCombo_ = new QComboBox(linkGroup);
     protocolCombo_->addItem(QStringLiteral("RTMP-1 (默认)"), static_cast<int>(StreamProtocol::Rtmp1));
     protocolCombo_->addItem(QStringLiteral("RTMP-2 (备用)"), static_cast<int>(StreamProtocol::Rtmp2));
-    protocolCombo_->addItem(QStringLiteral("SRT (仅标准 srt:// 可用)"), static_cast<int>(StreamProtocol::Srt));
-    linkForm->addRow(QStringLiteral("首选推流协议:"), protocolCombo_);
+    linkForm->addRow(QStringLiteral("首选推流线路:"), protocolCombo_);
 
     linkLayout->addLayout(linkForm);
     root->addWidget(linkGroup);
@@ -217,7 +216,9 @@ void RoomSettingsDialog::loadState()
     autoStartObsCheck_->setChecked(s.autoStartObsStreaming);
     obsStopBehaviorCombo_->setCurrentIndex(obsStopBehaviorCombo_->findData(static_cast<int>(s.obsStopBehavior)));
     stopDelaySpin_->setValue(s.stopLiveDelaySeconds);
-    protocolCombo_->setCurrentIndex(protocolCombo_->findData(static_cast<int>(s.preferredProtocol)));
+    int protoIdx = protocolCombo_->findData(static_cast<int>(s.preferredProtocol));
+    if (protoIdx < 0) protoIdx = 0;
+    protocolCombo_->setCurrentIndex(protoIdx);
 
     autoApplyObsCheck_->blockSignals(false);
     autoStartObsCheck_->blockSignals(false);

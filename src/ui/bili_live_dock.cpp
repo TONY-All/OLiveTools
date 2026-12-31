@@ -293,8 +293,6 @@ QString BiliLiveDock::protocolDisplayName(StreamProtocol proto)
     switch (proto) {
     case StreamProtocol::Rtmp2:
         return QStringLiteral("RTMP-2 (备用)");
-    case StreamProtocol::Srt:
-        return QStringLiteral("SRT (低延迟)");
     case StreamProtocol::Rtmp1:
     default:
         return QStringLiteral("RTMP-1 (默认)");

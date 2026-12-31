@@ -72,6 +72,7 @@ void LiveService::fetchPartitions(PartitionsCallback cb)
                     item.id = QString::number(s.value("id").toInteger(0));
                 }
                 item.name = s.value("name").toString();
+                item.pinyin = s.value("pinyin").toString();
                 if (!item.name.isEmpty()) {
                     cat.subAreas.push_back(item);
                 }

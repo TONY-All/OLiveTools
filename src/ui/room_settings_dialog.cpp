@@ -67,6 +67,15 @@ void RoomSettingsDialog::buildUi()
     annRow->addWidget(updateAnnouncementBtn_);
     roomForm->addRow(QStringLiteral("主播公告:"), annRow);
 
+    auto *areaContainer = new QVBoxLayout();
+    areaContainer->setSpacing(6);
+
+    areaSearchEdit_ = new QLineEdit(roomGroup);
+    areaSearchEdit_->setClearButtonEnabled(true);
+    areaSearchEdit_->setPlaceholderText(QStringLiteral("搜索分区（支持中文或拼音，如：植物 / lol）..."));
+    connect(areaSearchEdit_, &QLineEdit::textChanged, this, &RoomSettingsDialog::onAreaSearchChanged);
+    areaContainer->addWidget(areaSearchEdit_);
+
     auto *areaRow = new QHBoxLayout();
     parentAreaCombo_ = new QComboBox(roomGroup);
     parentAreaCombo_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -81,7 +90,8 @@ void RoomSettingsDialog::buildUi()
     areaRow->addWidget(parentAreaCombo_, 1);
     areaRow->addWidget(subAreaCombo_, 1);
     areaRow->addWidget(updateAreaBtn_);
-    roomForm->addRow(QStringLiteral("直播分区:"), areaRow);
+    areaContainer->addLayout(areaRow);
+    roomForm->addRow(QStringLiteral("直播分区:"), areaContainer);
 
     syncProfileBtn_ = new QPushButton(QStringLiteral("从 B 站同步房间标题、公告与分区"), roomGroup);
     connect(syncProfileBtn_, &QPushButton::clicked, this, &RoomSettingsDialog::onSyncRoomProfileClicked);
@@ -210,14 +220,53 @@ void RoomSettingsDialog::loadState()
 
 void RoomSettingsDialog::populatePartitions(const QString &selectParent, const QString &selectSub)
 {
-    const auto &cats = liveService_->cachedPartitions();
-    if (cats.isEmpty()) return;
+    const auto &allCats = liveService_->cachedPartitions();
+    if (allCats.isEmpty()) return;
+
+    const QString keyword = areaSearchEdit_ ? areaSearchEdit_->text().trimmed() : QString();
+    filteredPartitions_.clear();
+
+    if (keyword.isEmpty()) {
+        filteredPartitions_ = allCats;
+    } else {
+        for (const auto &cat : allCats) {
+            const bool parentMatch = cat.name.contains(keyword, Qt::CaseInsensitive);
+            if (parentMatch) {
+                filteredPartitions_.push_back(cat);
+                continue;
+            }
+            AreaCategory matchedCat;
+            matchedCat.name = cat.name;
+            for (const auto &sub : cat.subAreas) {
+                if (sub.name.contains(keyword, Qt::CaseInsensitive) ||
+                    sub.pinyin.contains(keyword, Qt::CaseInsensitive)) {
+                    matchedCat.subAreas.push_back(sub);
+                }
+            }
+            if (!matchedCat.subAreas.isEmpty()) {
+                filteredPartitions_.push_back(matchedCat);
+            }
+        }
+    }
 
     parentAreaCombo_->blockSignals(true);
     parentAreaCombo_->clear();
-    for (const auto &cat : cats) {
+    for (const auto &cat : filteredPartitions_) {
         parentAreaCombo_->addItem(cat.name);
     }
+
+    if (filteredPartitions_.isEmpty()) {
+        parentAreaCombo_->blockSignals(false);
+        subAreaCombo_->clear();
+        subAreaCombo_->addItem(QStringLiteral("无匹配分区"));
+        subAreaCombo_->setEnabled(false);
+        updateAreaBtn_->setEnabled(false);
+        return;
+    }
+
+    subAreaCombo_->setEnabled(true);
+    updateAreaBtn_->setEnabled(true);
+
     int pIdx = selectParent.isEmpty() ? 0 : parentAreaCombo_->findText(selectParent);
     if (pIdx < 0) pIdx = 0;
     parentAreaCombo_->setCurrentIndex(pIdx);
@@ -232,12 +281,18 @@ void RoomSettingsDialog::populatePartitions(const QString &selectParent, const Q
     }
 }
 
+void RoomSettingsDialog::onAreaSearchChanged(const QString &)
+{
+    const QString curParent = parentAreaCombo_->currentText();
+    const QString curSub = subAreaCombo_->isEnabled() ? subAreaCombo_->currentText() : QString();
+    populatePartitions(curParent, curSub);
+}
+
 void RoomSettingsDialog::onParentAreaChanged(int index)
 {
     subAreaCombo_->clear();
-    const auto &cats = liveService_->cachedPartitions();
-    if (index < 0 || index >= cats.size()) return;
-    for (const auto &sub : cats[index].subAreas) {
+    if (index < 0 || index >= filteredPartitions_.size()) return;
+    for (const auto &sub : filteredPartitions_[index].subAreas) {
         subAreaCombo_->addItem(sub.name, sub.id);
     }
 }

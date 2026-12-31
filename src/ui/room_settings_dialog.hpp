@@ -35,6 +35,7 @@ private slots:
     void onUpdateTitleClicked();
     void onUpdateAnnouncementClicked();
     void onUpdateAreaClicked();
+    void onAreaSearchChanged(const QString &keyword);
     void onParentAreaChanged(int index);
     void onSettingsChanged();
     void onProtocolChanged(int index);
@@ -61,10 +62,12 @@ private:
     QPushButton *updateTitleBtn_ = nullptr;
     QLineEdit *announcementEdit_ = nullptr;
     QPushButton *updateAnnouncementBtn_ = nullptr;
+    QLineEdit *areaSearchEdit_ = nullptr;
     QComboBox *parentAreaCombo_ = nullptr;
     QComboBox *subAreaCombo_ = nullptr;
     QPushButton *updateAreaBtn_ = nullptr;
     QPushButton *syncProfileBtn_ = nullptr;
+    QVector<AreaCategory> filteredPartitions_;
 
     QCheckBox *autoApplyObsCheck_ = nullptr;
     QCheckBox *autoStartObsCheck_ = nullptr;

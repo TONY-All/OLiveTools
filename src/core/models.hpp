@@ -76,6 +76,7 @@ struct AppSettings {
 struct AreaSubItem {
     QString id;
     QString name;
+    QString pinyin;
 };
 
 struct AreaCategory {

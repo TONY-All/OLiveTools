@@ -6,6 +6,8 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QMouseEvent>
+#include <QResizeEvent>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -80,14 +82,14 @@ void RoomSettingsDialog::buildUi()
     connect(areaSearchEdit_, &QLineEdit::textChanged, this, &RoomSettingsDialog::onAreaSearchChanged);
     areaContainer->addWidget(areaSearchEdit_);
 
-    areaSearchResults_ = new QListWidget(roomGroup);
+    // 浮层下拉候选列表（不放入布局，不挤压窗口内容）
+    areaSearchResults_ = new QListWidget(this);
     areaSearchResults_->setVisible(false);
-    areaSearchResults_->setMaximumHeight(165);
     areaSearchResults_->setUniformItemSizes(true);
     areaSearchResults_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    areaSearchResults_->setFrameShape(QFrame::StyledPanel);
     connect(areaSearchResults_, &QListWidget::itemClicked, this, &RoomSettingsDialog::onSearchResultActivated);
     connect(areaSearchResults_, &QListWidget::itemActivated, this, &RoomSettingsDialog::onSearchResultActivated);
-    areaContainer->addWidget(areaSearchResults_);
 
     auto *areaRow = new QHBoxLayout();
     parentAreaCombo_ = new QComboBox(roomGroup);
@@ -188,11 +190,13 @@ void RoomSettingsDialog::buildUi()
 
     root->addWidget(streamGroup_);
 
-    // 底部状态与关闭按钮
+    // 底部状态紧贴最下方卡片，弹性留白放在状态栏与关闭按钮之间
     statusLabel_ = new QLabel(QStringLiteral("修改设置将自动保存"), this);
     statusLabel_->setWordWrap(true);
+    statusLabel_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     statusLabel_->setStyleSheet("color: #888888; font-size: 12px;");
     root->addWidget(statusLabel_);
+    root->addStretch(1);
 
     auto *buttonBox = new QDialogButtonBox(QDialogButtonBox::Close, this);
     buttonBox->button(QDialogButtonBox::Close)->setText(QStringLiteral("关闭"));
@@ -240,6 +244,45 @@ void RoomSettingsDialog::loadState()
     protocolCombo_->blockSignals(false);
 
     refreshStreamUi();
+}
+
+void RoomSettingsDialog::resizeEvent(QResizeEvent *event)
+{
+    QDialog::resizeEvent(event);
+    if (areaSearchResults_ && areaSearchResults_->isVisible()) {
+        repositionSearchPopup();
+    }
+}
+
+void RoomSettingsDialog::mousePressEvent(QMouseEvent *event)
+{
+    if (areaSearchResults_ && areaSearchResults_->isVisible()) {
+        const QPoint pos = event->position().toPoint();
+        const QRect searchRect(areaSearchEdit_->mapTo(this, QPoint(0, 0)), areaSearchEdit_->size());
+        if (!areaSearchResults_->geometry().contains(pos) && !searchRect.contains(pos)) {
+            hideSearchPopup();
+        }
+    }
+    QDialog::mousePressEvent(event);
+}
+
+void RoomSettingsDialog::repositionSearchPopup()
+{
+    if (!areaSearchResults_ || !areaSearchEdit_) return;
+    const QPoint topLeft = areaSearchEdit_->mapTo(this, QPoint(0, areaSearchEdit_->height() + 2));
+    const int itemCount = qMax(1, areaSearchResults_->count());
+    const int rowH = areaSearchResults_->sizeHintForRow(0) > 0 ? areaSearchResults_->sizeHintForRow(0) : 28;
+    const int maxAvailH = qMax(80, height() - topLeft.y() - 14);
+    const int desiredH = qMin(itemCount * rowH + 8, qMin(200, maxAvailH));
+    areaSearchResults_->setGeometry(topLeft.x(), topLeft.y(), areaSearchEdit_->width(), desiredH);
+    areaSearchResults_->raise();
+}
+
+void RoomSettingsDialog::hideSearchPopup()
+{
+    if (areaSearchResults_) {
+        areaSearchResults_->setVisible(false);
+    }
 }
 
 bool RoomSettingsDialog::eventFilter(QObject *watched, QEvent *event)
@@ -350,6 +393,7 @@ void RoomSettingsDialog::onAreaSearchChanged(const QString &rawKeyword)
     if (matches.isEmpty()) {
         auto *emptyItem = new QListWidgetItem(QStringLiteral("未找到匹配“%1”的分区").arg(keyword), areaSearchResults_);
         emptyItem->setFlags(Qt::NoItemFlags);
+        repositionSearchPopup();
         areaSearchResults_->setVisible(true);
         return;
     }
@@ -362,6 +406,7 @@ void RoomSettingsDialog::onAreaSearchChanged(const QString &rawKeyword)
         item->setData(Qt::UserRole + 1, m.subName);
     }
     areaSearchResults_->setCurrentRow(0);
+    repositionSearchPopup();
     areaSearchResults_->setVisible(true);
 }
 

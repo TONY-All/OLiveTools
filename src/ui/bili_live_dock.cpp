@@ -16,6 +16,7 @@
 #include "core/obs_stream_bridge.hpp"
 #include "core/user_service.hpp"
 #include "ui/account_dialog.hpp"
+#include "ui/avatar_helper.hpp"
 #include "ui/face_verify_dialog.hpp"
 #include "ui/qr_login_dialog.hpp"
 #include "ui/room_settings_dialog.hpp"
@@ -24,36 +25,6 @@ namespace olivetools {
 
 namespace {
 constexpr int kAvatarSize = 40;
-
-QPixmap makeCircularPixmap(const QPixmap &src, int size)
-{
-    QPixmap out(size, size);
-    out.fill(Qt::transparent);
-
-    QPainter painter(&out);
-    painter.setRenderHint(QPainter::Antialiasing, true);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-
-    QPainterPath path;
-    path.addEllipse(0, 0, size, size);
-    painter.setClipPath(path);
-
-    if (!src.isNull()) {
-        const QPixmap scaled = src.scaled(size, size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-        const int x = (size - scaled.width()) / 2;
-        const int y = (size - scaled.height()) / 2;
-        painter.drawPixmap(x, y, scaled);
-    } else {
-        painter.fillRect(0, 0, size, size, QColor(80, 84, 92));
-        painter.setPen(QColor(210, 214, 220));
-        QFont f = painter.font();
-        f.setBold(true);
-        f.setPointSize(14);
-        painter.setFont(f);
-        painter.drawText(QRect(0, 0, size, size), Qt::AlignCenter, QStringLiteral("B"));
-    }
-    return out;
-}
 } // namespace
 
 BiliLiveDock::BiliLiveDock(const QString &configPath, QWidget *parent)
@@ -298,7 +269,7 @@ void BiliLiveDock::loadInitialState()
 
 void BiliLiveDock::setAvatarPixmap(const QPixmap &src)
 {
-    avatarLabel_->setPixmap(makeCircularPixmap(src, kAvatarSize));
+    avatarLabel_->setPixmap(ui::makeCircularAvatar(src, kAvatarSize, devicePixelRatioF()));
 }
 
 void BiliLiveDock::loadAvatarAsync(const QString &faceUrl)
@@ -466,7 +437,7 @@ void BiliLiveDock::onLoginClicked()
 
 void BiliLiveDock::onManageAccountClicked()
 {
-    AccountDialog dlg(userService_, authService_, this);
+    AccountDialog dlg(userService_, authService_, apiClient_, this);
     dlg.exec();
     refreshSummaryUi();
 }

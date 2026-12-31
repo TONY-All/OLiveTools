@@ -32,6 +32,8 @@ public:
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
 
 signals:
     void profileOrSettingsUpdated();
@@ -55,6 +57,8 @@ private:
     void buildUi();
     void loadState();
     void populatePartitions(const QString &selectParent, const QString &selectSub);
+    void repositionSearchPopup();
+    void hideSearchPopup();
     void refreshStreamUi();
     void setStatus(const QString &text, bool isError = false);
     StreamEndpoint currentSelectedEndpoint() const;

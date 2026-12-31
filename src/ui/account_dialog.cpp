@@ -1,24 +1,30 @@
 #include "ui/account_dialog.hpp"
 
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QMessageBox>
+#include <QPointer>
 #include <QVBoxLayout>
 
 #include "core/auth_service.hpp"
+#include "core/bili_api_client.hpp"
 #include "core/user_service.hpp"
+#include "ui/avatar_helper.hpp"
 #include "ui/qr_login_dialog.hpp"
 
 namespace olivetools {
 
-AccountDialog::AccountDialog(UserService *userService, AuthService *authService, QWidget *parent)
-    : QDialog(parent), userService_(userService), authService_(authService)
+AccountDialog::AccountDialog(UserService *userService, AuthService *authService, BiliApiClient *apiClient, QWidget *parent)
+    : QDialog(parent), userService_(userService), authService_(authService), apiClient_(apiClient)
 {
     setWindowTitle(QStringLiteral("B站账号管理"));
     setModal(true);
-    resize(340, 300);
+    resize(380, 320);
 
     auto *layout = new QVBoxLayout(this);
     listWidget_ = new QListWidget(this);
+    listWidget_->setIconSize(QSize(32, 32));
+    listWidget_->setSpacing(4);
 
     auto *btnRow = new QHBoxLayout();
     switchBtn_ = new QPushButton(QStringLiteral("切换为此账号"), this);
@@ -45,15 +51,36 @@ void AccountDialog::reloadList()
     listWidget_->clear();
     const QString curUid = userService_->currentAccount().uid;
     const auto accounts = userService_->allAccounts();
+    const qreal dpr = devicePixelRatioF();
+    const QIcon placeholderIcon(ui::makeCircularAvatar(QPixmap(), 32, dpr));
+
     for (const auto &acc : accounts) {
-        QString label = QStringLiteral("%1 (UID: %2 | 房间: %3)").arg(acc.uname, acc.uid, acc.roomId);
+        QString label = QStringLiteral("%1\nUID: %2 · 房间: %3").arg(acc.uname, acc.uid, acc.roomId);
         if (acc.uid == curUid) {
             label = QStringLiteral("★ [当前] ") + label;
         }
-        auto *item = new QListWidgetItem(label, listWidget_);
+        auto *item = new QListWidgetItem(placeholderIcon, label, listWidget_);
         item->setData(Qt::UserRole, acc.uid);
         if (acc.uid == curUid) {
             listWidget_->setCurrentItem(item);
+        }
+
+        if (apiClient_ && !acc.face.isEmpty()) {
+            const QString uid = acc.uid;
+            QPointer<AccountDialog> self(this);
+            apiClient_->downloadBytes(acc.face, [self, uid, dpr](bool ok, const QByteArray &bytes, const QString &) {
+                if (!self || !ok) return;
+                QPixmap pm;
+                if (!pm.loadFromData(bytes)) return;
+                const QIcon icon(ui::makeCircularAvatar(pm, 32, dpr));
+                for (int i = 0; i < self->listWidget_->count(); ++i) {
+                    auto *it = self->listWidget_->item(i);
+                    if (it && it->data(Qt::UserRole).toString() == uid) {
+                        it->setIcon(icon);
+                        break;
+                    }
+                }
+            });
         }
     }
     const bool hasItems = listWidget_->count() > 0;

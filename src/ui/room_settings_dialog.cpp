@@ -5,7 +5,10 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 #include "core/live_service.hpp"
 #include "core/obs_stream_bridge.hpp"
@@ -72,9 +75,19 @@ void RoomSettingsDialog::buildUi()
 
     areaSearchEdit_ = new QLineEdit(roomGroup);
     areaSearchEdit_->setClearButtonEnabled(true);
-    areaSearchEdit_->setPlaceholderText(QStringLiteral("搜索分区（支持中文或拼音，如：植物 / lol）..."));
+    areaSearchEdit_->setPlaceholderText(QStringLiteral("搜索分区（中文 / 拼音，↑↓回车快速选择）..."));
+    areaSearchEdit_->installEventFilter(this);
     connect(areaSearchEdit_, &QLineEdit::textChanged, this, &RoomSettingsDialog::onAreaSearchChanged);
     areaContainer->addWidget(areaSearchEdit_);
+
+    areaSearchResults_ = new QListWidget(roomGroup);
+    areaSearchResults_->setVisible(false);
+    areaSearchResults_->setMaximumHeight(165);
+    areaSearchResults_->setUniformItemSizes(true);
+    areaSearchResults_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    connect(areaSearchResults_, &QListWidget::itemClicked, this, &RoomSettingsDialog::onSearchResultActivated);
+    connect(areaSearchResults_, &QListWidget::itemActivated, this, &RoomSettingsDialog::onSearchResultActivated);
+    areaContainer->addWidget(areaSearchResults_);
 
     auto *areaRow = new QHBoxLayout();
     parentAreaCombo_ = new QComboBox(roomGroup);
@@ -229,54 +242,46 @@ void RoomSettingsDialog::loadState()
     refreshStreamUi();
 }
 
+bool RoomSettingsDialog::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == areaSearchEdit_ && event && event->type() == QEvent::KeyPress) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (areaSearchResults_->isVisible() && areaSearchResults_->count() > 0) {
+            if (ke->key() == Qt::Key_Down) {
+                const int next = qMin(areaSearchResults_->currentRow() + 1, areaSearchResults_->count() - 1);
+                areaSearchResults_->setCurrentRow(next < 0 ? 0 : next);
+                return true;
+            }
+            if (ke->key() == Qt::Key_Up) {
+                const int prev = qMax(areaSearchResults_->currentRow() - 1, 0);
+                areaSearchResults_->setCurrentRow(prev);
+                return true;
+            }
+            if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
+                if (auto *item = areaSearchResults_->currentItem()) {
+                    onSearchResultActivated(item);
+                }
+                return true;
+            }
+            if (ke->key() == Qt::Key_Escape) {
+                areaSearchEdit_->clear();
+                return true;
+            }
+        }
+    }
+    return QDialog::eventFilter(watched, event);
+}
+
 void RoomSettingsDialog::populatePartitions(const QString &selectParent, const QString &selectSub)
 {
     const auto &allCats = liveService_->cachedPartitions();
     if (allCats.isEmpty()) return;
 
-    const QString keyword = areaSearchEdit_ ? areaSearchEdit_->text().trimmed() : QString();
-    filteredPartitions_.clear();
-
-    if (keyword.isEmpty()) {
-        filteredPartitions_ = allCats;
-    } else {
-        for (const auto &cat : allCats) {
-            const bool parentMatch = cat.name.contains(keyword, Qt::CaseInsensitive);
-            if (parentMatch) {
-                filteredPartitions_.push_back(cat);
-                continue;
-            }
-            AreaCategory matchedCat;
-            matchedCat.name = cat.name;
-            for (const auto &sub : cat.subAreas) {
-                if (sub.name.contains(keyword, Qt::CaseInsensitive) ||
-                    sub.pinyin.contains(keyword, Qt::CaseInsensitive)) {
-                    matchedCat.subAreas.push_back(sub);
-                }
-            }
-            if (!matchedCat.subAreas.isEmpty()) {
-                filteredPartitions_.push_back(matchedCat);
-            }
-        }
-    }
-
     parentAreaCombo_->blockSignals(true);
     parentAreaCombo_->clear();
-    for (const auto &cat : filteredPartitions_) {
+    for (const auto &cat : allCats) {
         parentAreaCombo_->addItem(cat.name);
     }
-
-    if (filteredPartitions_.isEmpty()) {
-        parentAreaCombo_->blockSignals(false);
-        subAreaCombo_->clear();
-        subAreaCombo_->addItem(QStringLiteral("无匹配分区"));
-        subAreaCombo_->setEnabled(false);
-        updateAreaBtn_->setEnabled(false);
-        return;
-    }
-
-    subAreaCombo_->setEnabled(true);
-    updateAreaBtn_->setEnabled(true);
 
     int pIdx = selectParent.isEmpty() ? 0 : parentAreaCombo_->findText(selectParent);
     if (pIdx < 0) pIdx = 0;
@@ -292,18 +297,100 @@ void RoomSettingsDialog::populatePartitions(const QString &selectParent, const Q
     }
 }
 
-void RoomSettingsDialog::onAreaSearchChanged(const QString &)
+void RoomSettingsDialog::onAreaSearchChanged(const QString &rawKeyword)
 {
-    const QString curParent = parentAreaCombo_->currentText();
-    const QString curSub = subAreaCombo_->isEnabled() ? subAreaCombo_->currentText() : QString();
-    populatePartitions(curParent, curSub);
+    const QString keyword = rawKeyword.trimmed();
+    areaSearchResults_->clear();
+
+    if (keyword.isEmpty()) {
+        areaSearchResults_->setVisible(false);
+        return;
+    }
+
+    struct MatchItem {
+        int score = 100;
+        QString parentName;
+        QString subName;
+    };
+    QVector<MatchItem> matches;
+
+    const auto &allCats = liveService_->cachedPartitions();
+    for (const auto &cat : allCats) {
+        const bool parentExact = (cat.name.compare(keyword, Qt::CaseInsensitive) == 0);
+        const bool parentContains = cat.name.contains(keyword, Qt::CaseInsensitive);
+        for (const auto &sub : cat.subAreas) {
+            int score = -1;
+            if (sub.name.compare(keyword, Qt::CaseInsensitive) == 0) {
+                score = 0;
+            } else if (sub.name.startsWith(keyword, Qt::CaseInsensitive)) {
+                score = 1;
+            } else if (sub.name.contains(keyword, Qt::CaseInsensitive)) {
+                score = 2;
+            } else if (!sub.pinyin.isEmpty() && sub.pinyin.startsWith(keyword, Qt::CaseInsensitive)) {
+                score = 3;
+            } else if (!sub.pinyin.isEmpty() && sub.pinyin.contains(keyword, Qt::CaseInsensitive)) {
+                score = 4;
+            } else if (parentExact) {
+                score = 5;
+            } else if (parentContains) {
+                score = 6;
+            }
+
+            if (score >= 0) {
+                matches.push_back({score, cat.name, sub.name});
+            }
+        }
+    }
+
+    std::stable_sort(matches.begin(), matches.end(), [](const MatchItem &a, const MatchItem &b) {
+        if (a.score != b.score) return a.score < b.score;
+        return a.subName.size() < b.subName.size();
+    });
+
+    if (matches.isEmpty()) {
+        auto *emptyItem = new QListWidgetItem(QStringLiteral("未找到匹配“%1”的分区").arg(keyword), areaSearchResults_);
+        emptyItem->setFlags(Qt::NoItemFlags);
+        areaSearchResults_->setVisible(true);
+        return;
+    }
+
+    const int maxShow = qMin(static_cast<int>(matches.size()), 50);
+    for (int i = 0; i < maxShow; ++i) {
+        const auto &m = matches[i];
+        auto *item = new QListWidgetItem(QStringLiteral("%1   —   %2").arg(m.subName, m.parentName), areaSearchResults_);
+        item->setData(Qt::UserRole, m.parentName);
+        item->setData(Qt::UserRole + 1, m.subName);
+    }
+    areaSearchResults_->setCurrentRow(0);
+    areaSearchResults_->setVisible(true);
+}
+
+void RoomSettingsDialog::onSearchResultActivated(QListWidgetItem *item)
+{
+    if (!item || !(item->flags() & Qt::ItemIsEnabled)) {
+        return;
+    }
+    const QString parentName = item->data(Qt::UserRole).toString();
+    const QString subName = item->data(Qt::UserRole + 1).toString();
+    if (parentName.isEmpty() || subName.isEmpty()) {
+        return;
+    }
+
+    populatePartitions(parentName, subName);
+    areaSearchEdit_->blockSignals(true);
+    areaSearchEdit_->clear();
+    areaSearchEdit_->blockSignals(false);
+    areaSearchResults_->clear();
+    areaSearchResults_->setVisible(false);
+    setStatus(QStringLiteral("已选中分区: %1 · %2（点击「更新」同步到 B 站）").arg(parentName, subName));
 }
 
 void RoomSettingsDialog::onParentAreaChanged(int index)
 {
     subAreaCombo_->clear();
-    if (index < 0 || index >= filteredPartitions_.size()) return;
-    for (const auto &sub : filteredPartitions_[index].subAreas) {
+    const auto &allCats = liveService_->cachedPartitions();
+    if (index < 0 || index >= allCats.size()) return;
+    for (const auto &sub : allCats[index].subAreas) {
         subAreaCombo_->addItem(sub.name, sub.id);
     }
 }

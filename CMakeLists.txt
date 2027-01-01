@@ -123,14 +123,14 @@ if(BUILD_OBS_PLUGIN)
         target_compile_options(olivetools_protocol PRIVATE -Wall -Wextra)
     endif()
 
-    # Install rules matching OBS Studio plugin layout
+    # Install rules matching OBS Studio 28+ modern plugin layout
     if(WIN32)
         install(TARGETS ${CMAKE_PROJECT_NAME}
-            LIBRARY DESTINATION "obs-plugins/64bit"
-            RUNTIME DESTINATION "obs-plugins/64bit"
+            LIBRARY DESTINATION "${CMAKE_PROJECT_NAME}/bin/64bit"
+            RUNTIME DESTINATION "${CMAKE_PROJECT_NAME}/bin/64bit"
         )
         install(DIRECTORY data/
-            DESTINATION "data/obs-plugins/${CMAKE_PROJECT_NAME}"
+            DESTINATION "${CMAKE_PROJECT_NAME}/data"
         )
     elseif(APPLE)
         set_target_properties(${CMAKE_PROJECT_NAME} PROPERTIES

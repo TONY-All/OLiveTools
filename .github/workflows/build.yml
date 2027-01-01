@@ -129,7 +129,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          7z a OLiveTools-windows-x64.zip ./release/windows-x64/*
+          7z a OLiveTools-windows-x64.zip ./release/windows-x64/olivetools
           Get-Item OLiveTools-windows-x64.zip | Select-Object Name, Length
 
       - name: Upload Windows Plugin Artifact

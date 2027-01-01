@@ -34,32 +34,27 @@
 
 ### 安装步骤
 
-前往 [Releases 页面](https://github.com/TONY-All/OLiveTools/releases) 下载最新版本的 `OLiveTools-vX.Y.Z-windows-x64.zip`，解压后按以下任一方式安装：
+前往 [Releases 页面](https://github.com/TONY-All/OLiveTools/releases) 下载最新版本的 `OLiveTools-vX.Y.Z-windows-x64.zip`，解压后会得到一个 `olivetools` 文件夹。
 
-#### 方式一：安装到 OBS 官方插件目录（推荐，OBS 升级不会覆盖）
+#### 方式一：拖入 OBS 官方插件目录（推荐，一步安装且 OBS 升级不丢失）
 
 1. 关闭正在运行的 OBS Studio；
-2. 创建以下目录并将解压出的文件放入对应位置：
+2. 打开目录 `C:\ProgramData\obs-studio\plugins\`（如没有 `plugins` 文件夹请手动新建；`ProgramData` 为隐藏目录，可直接在资源管理器地址栏粘贴路径回车进入）；
+3. 将解压出的 **`olivetools` 整个文件夹**直接拖进去，最终结构如下：
    ```text
-   C:\ProgramData\obs-studio\plugins\olivetools\
-   ├── bin\
-   │   └── 64bit\
-   │       └── olivetools.dll          <-- 来自 zip 内的 obs-plugins/64bit/olivetools.dll
-   └── data\
-       └── locale\
-           ├── zh-CN.ini               <-- 来自 zip 内的 data/obs-plugins/olivetools/locale/zh-CN.ini
-           └── en-US.ini               <-- 来自 zip 内的 data/obs-plugins/olivetools/locale/en-US.ini
+   C:\ProgramData\obs-studio\plugins\
+   └── olivetools\
+       ├── bin\64bit\olivetools.dll
+       └── data\locale\*.ini
    ```
-3. 重新启动 OBS Studio。
+4. 重新启动 OBS Studio。
 
-#### 方式二：直接解压到 OBS 安装目录
+#### 方式二：安装到 OBS 程序目录（便携版 / 绿色版 OBS）
 
-1. 关闭正在运行的 OBS Studio；
-2. 将 zip 压缩包内的 `obs-plugins` 和 `data` 两个文件夹直接合并复制到 OBS 安装目录（通常为 `C:\Program Files\obs-studio\`）；
-3. 重新启动 OBS Studio。
+如果使用免安装便携版 OBS，可将 `olivetools\bin\64bit\olivetools.dll` 放入 `<OBS目录>\obs-plugins\64bit\`，将 `olivetools\data\locale\*` 放入 `<OBS目录>\data\obs-plugins\olivetools\locale\`。
 
 ### 卸载方法
-关闭 OBS Studio 后，删除上述安装目录中的 `olivetools` 文件夹（或 `olivetools.dll` 及 `data/obs-plugins/olivetools`）即可；插件配置文件位于 `%APPDATA%\obs-studio\plugin_config\olivetools\config.json`，可按需删除。
+关闭 OBS Studio 后，直接删除 `C:\ProgramData\obs-studio\plugins\olivetools` 文件夹即可；插件配置文件位于 `%APPDATA%\obs-studio\plugin_config\olivetools\config.json`，可按需删除。
 
 ---
 

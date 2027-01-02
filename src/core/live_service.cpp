@@ -335,7 +335,7 @@ void LiveService::fetchCoverInfo(CoverInfoCallback cb)
         const QJsonObject coverObj = resp.value("data").toObject().value("cover").toObject();
         CoverInfo info;
         info.url = coverObj.value("url").toString();
-        info.auditStatus = coverObj.value("auditStatus").toInt(-1);
+        info.auditStatus = coverObj.value("auditStatus").toInt(-99);
         info.auditReason = coverObj.value("auditReason").toString();
         info.selectStatus = coverObj.value("selectStatus").toInt(0);
         if (cb) cb(true, info, QString());

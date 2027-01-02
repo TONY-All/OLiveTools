@@ -87,7 +87,7 @@ struct AreaCategory {
 
 struct CoverInfo {
     QString url;
-    int auditStatus = -1; // 0: 审核中, 1: 已通过, 2: 未通过
+    int auditStatus = -99; // 0: 审核中, 1: 已通过, -1: 未通过
     QString auditReason;
     int selectStatus = 0;
 

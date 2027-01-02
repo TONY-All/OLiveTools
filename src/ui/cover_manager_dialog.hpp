@@ -32,7 +32,7 @@ private slots:
 
 private:
     void buildUi();
-    void renderHistoryGrid(const QVector<CoverHistoryItem> &items);
+    void renderHistoryGrid();
     void setBusy(bool busy);
     void setStatus(const QString &text, bool isError = false);
 
@@ -40,6 +40,8 @@ private:
     BiliApiClient *apiClient_ = nullptr;
     bool isLive_ = false;
     bool busy_ = false;
+    CoverInfo currentCover_;
+    QVector<CoverHistoryItem> historyItems_;
 
     QLabel *historyHintLabel_ = nullptr;
     QWidget *historyContainer_ = nullptr;

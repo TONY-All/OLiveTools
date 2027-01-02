@@ -733,7 +733,7 @@ void BiliLiveDock::refreshSummaryUi()
             } else if (currentCover_.auditStatus == 0) {
                 auditText = QStringLiteral("审核中");
                 auditColor = QStringLiteral("#f6ad55");
-            } else if (currentCover_.auditStatus == 2) {
+            } else if (currentCover_.auditStatus == -1 || currentCover_.auditStatus == 2) {
                 auditText = currentCover_.auditReason.isEmpty()
                                 ? QStringLiteral("未通过")
                                 : QStringLiteral("未通过 (%1)").arg(currentCover_.auditReason);

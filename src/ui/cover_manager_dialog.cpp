@@ -147,28 +147,102 @@ void CoverManagerDialog::buildUi()
 
 void CoverManagerDialog::loadHistory()
 {
+    liveService_->fetchCoverInfo([this](bool ok, const CoverInfo &info, const QString &) {
+        if (ok) {
+            currentCover_ = info;
+            renderHistoryGrid();
+        }
+    });
+
     liveService_->fetchCoverHistory([this](bool ok, const QVector<CoverHistoryItem> &items, const QString &err) {
         if (!ok) {
             setStatus(QStringLiteral("获取云端历史封面失败: %1").arg(err), true);
             return;
         }
-        renderHistoryGrid(items);
-        if (items.isEmpty()) {
+        historyItems_ = items;
+        renderHistoryGrid();
+        if (items.isEmpty() && !currentCover_.isValid()) {
             setStatus(QStringLiteral("暂无云端历史封面记录，可从下方上传新封面"));
+        } else if (currentCover_.isValid() && currentCover_.auditStatus == 0) {
+            setStatus(QStringLiteral("当前有新封面正在审核中（已展示在首位），另有 %1 条云端历史封面").arg(items.size()));
         } else {
             setStatus(QStringLiteral("已加载 %1 条云端历史封面").arg(items.size()));
         }
     });
 }
 
-void CoverManagerDialog::renderHistoryGrid(const QVector<CoverHistoryItem> &items)
+void CoverManagerDialog::renderHistoryGrid()
 {
     while (QLayoutItem *child = historyGrid_->takeAt(0)) {
         if (child->widget()) child->widget()->deleteLater();
         delete child;
     }
 
-    if (items.isEmpty()) {
+    struct DisplayCard {
+        QString url;
+        QString label;
+        QString borderColor;
+        QString labelColor;
+        bool clickable = false;
+        QString tooltip;
+    };
+
+    QVector<DisplayCard> cards;
+
+    // 若当前 PreLive 封面（如审核中/未通过）不在历史列表中，优先展示在首位
+    if (currentCover_.isValid()) {
+        const QString curNorm = normalizeHttpsUrl(currentCover_.url);
+        bool existsInHistory = false;
+        for (const auto &h : historyItems_) {
+            if (normalizeHttpsUrl(h.coverUrl) == curNorm) {
+                existsInHistory = true;
+                break;
+            }
+        }
+        if (!existsInHistory) {
+            DisplayCard c;
+            c.url = currentCover_.url;
+            c.clickable = false;
+            if (currentCover_.auditStatus == 0) {
+                c.label = QStringLiteral("审核中");
+                c.borderColor = QStringLiteral("#f6ad55");
+                c.labelColor = QStringLiteral("#f6ad55");
+                c.tooltip = QStringLiteral("新上传封面正在 B 站审核中");
+            } else if (currentCover_.auditStatus == -1 || currentCover_.auditStatus == 2) {
+                c.label = QStringLiteral("未通过");
+                c.borderColor = QStringLiteral("#fc8181");
+                c.labelColor = QStringLiteral("#fc8181");
+                c.tooltip = currentCover_.auditReason.isEmpty() ? QStringLiteral("封面审核未通过") : currentCover_.auditReason;
+            } else {
+                c.label = QStringLiteral("当前封面");
+                c.borderColor = QStringLiteral("#4c6ef5");
+                c.labelColor = QStringLiteral("#6ea8fe");
+            }
+            cards.push_back(c);
+        }
+    }
+
+    const int maxHist = qMin(static_cast<int>(historyItems_.size()), 5);
+    for (int i = 0; i < maxHist; ++i) {
+        const auto &item = historyItems_[i];
+        DisplayCard c;
+        c.url = item.coverUrl;
+        if (item.inUse) {
+            c.label = QStringLiteral("使用中 · 评分 %1").arg(item.score);
+            c.borderColor = QStringLiteral("#4c6ef5");
+            c.labelColor = QStringLiteral("#6ea8fe");
+            c.clickable = false;
+        } else {
+            c.label = QStringLiteral("评分 %1").arg(item.score);
+            c.borderColor = QStringLiteral("#4a4f5e");
+            c.labelColor = QStringLiteral("#888888");
+            c.clickable = !isLive_;
+            c.tooltip = isLive_ ? QStringLiteral("直播中不可切换当前封面") : QStringLiteral("点击一键切换为此封面");
+        }
+        cards.push_back(c);
+    }
+
+    if (cards.isEmpty()) {
         auto *empty = new QLabel(QStringLiteral("暂无云端历史封面"), historyContainer_);
         empty->setAlignment(Qt::AlignCenter);
         empty->setStyleSheet("color: #888888; padding: 16px;");
@@ -180,9 +254,9 @@ void CoverManagerDialog::renderHistoryGrid(const QVector<CoverHistoryItem> &item
     constexpr int kThumbW = 104;
     constexpr int kThumbH = 78; // 4:3
 
-    const int count = qMin(static_cast<int>(items.size()), 5);
-    for (int i = 0; i < count; ++i) {
-        const auto &item = items[i];
+    const int total = qMin(static_cast<int>(cards.size()), 6);
+    for (int i = 0; i < total; ++i) {
+        const auto &c = cards[i];
         auto *card = new QWidget(historyContainer_);
         auto *cardLayout = new QVBoxLayout(card);
         cardLayout->setContentsMargins(2, 2, 2, 2);
@@ -193,32 +267,31 @@ void CoverManagerDialog::renderHistoryGrid(const QVector<CoverHistoryItem> &item
         thumbBtn->setIconSize(QSize(kThumbW, kThumbH));
         thumbBtn->setFlat(true);
         thumbBtn->setText(QStringLiteral("加载中"));
+        if (!c.tooltip.isEmpty()) {
+            thumbBtn->setToolTip(c.tooltip);
+        }
 
-        if (item.inUse) {
-            thumbBtn->setStyleSheet("QPushButton { border: 2px solid #4c6ef5; border-radius: 4px; padding: 0; }");
-            thumbBtn->setEnabled(false);
-        } else if (isLive_) {
-            thumbBtn->setStyleSheet("QPushButton { border: 1px solid #4a4f5e; border-radius: 4px; padding: 0; }");
-            thumbBtn->setEnabled(false);
-            thumbBtn->setToolTip(QStringLiteral("直播中不可切换当前封面"));
-        } else {
+        if (c.clickable) {
             thumbBtn->setCursor(Qt::PointingHandCursor);
             thumbBtn->setStyleSheet(
-                "QPushButton { border: 1px solid #4a4f5e; border-radius: 4px; padding: 0; }"
-                "QPushButton:hover { border: 2px solid #4c6ef5; }");
-            thumbBtn->setToolTip(QStringLiteral("点击一键切换为此封面"));
-            const QString targetUrl = item.coverUrl;
+                QStringLiteral("QPushButton { border: 1px solid %1; border-radius: 4px; padding: 0; }"
+                               "QPushButton:hover { border: 2px solid #4c6ef5; }")
+                    .arg(c.borderColor));
+            const QString targetUrl = c.url;
             connect(thumbBtn, &QPushButton::clicked, this, [this, targetUrl]() {
                 onHistoryCoverClicked(targetUrl);
             });
+        } else {
+            thumbBtn->setStyleSheet(
+                QStringLiteral("QPushButton { border: 2px solid %1; border-radius: 4px; padding: 0; }").arg(c.borderColor));
+            thumbBtn->setEnabled(false);
         }
 
-        const QString metaText = item.inUse
-                                     ? QStringLiteral("使用中 · 评分 %1").arg(item.score)
-                                     : QStringLiteral("评分 %1").arg(item.score);
-        auto *metaLbl = new QLabel(metaText, card);
+        auto *metaLbl = new QLabel(c.label, card);
         metaLbl->setAlignment(Qt::AlignCenter);
-        metaLbl->setStyleSheet(item.inUse ? "color: #6ea8fe; font-size: 11px; font-weight: bold;" : "color: #888888; font-size: 11px;");
+        metaLbl->setStyleSheet(
+            QStringLiteral("color: %1; font-size: 11px; %2")
+                .arg(c.labelColor, c.clickable ? QString() : QStringLiteral("font-weight: bold;")));
 
         cardLayout->addWidget(thumbBtn, 0, Qt::AlignCenter);
         cardLayout->addWidget(metaLbl);
@@ -226,7 +299,7 @@ void CoverManagerDialog::renderHistoryGrid(const QVector<CoverHistoryItem> &item
 
         // 异步加载 4:3 缩略图
         QPointer<QPushButton> btnPtr(thumbBtn);
-        apiClient_->downloadBytes(normalizeHttpsUrl(item.coverUrl), [btnPtr, dpr](bool ok, const QByteArray &bytes, const QString &) {
+        apiClient_->downloadBytes(normalizeHttpsUrl(c.url), [btnPtr, dpr](bool ok, const QByteArray &bytes, const QString &) {
             if (!btnPtr || !ok) return;
             QPixmap pm;
             if (!pm.loadFromData(bytes)) return;

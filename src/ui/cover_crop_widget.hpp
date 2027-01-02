@@ -20,7 +20,7 @@ public:
     int zoomPercent() const { return qRound(zoom_ * 100.0); }
     void setZoomPercent(int percent);
 
-    QByteArray renderCroppedJpeg(int outWidth = 1200, int outHeight = 900, int quality = 90) const;
+    QByteArray renderCroppedJpeg(int outWidth = 720, int outHeight = 540, int quality = 90) const;
 
 signals:
     void zoomPercentChanged(int percent);

@@ -104,7 +104,7 @@ void CoverManagerDialog::buildUi()
     auto *tipsLabel = new QLabel(
         QStringLiteral("• 拖动左侧图片调整裁剪位置\n"
                        "• 使用滑块或鼠标滚轮缩放\n"
-                       "• 输出标准 4:3（1200×900）JPEG\n"
+                       "• 输出官方标准 4:3（720×540）JPEG\n"
                        "• 虚线内框为核心内容安全区\n"
                        "• APP 端默认仅展示 4:3 封面"),
         uploadGroup);
@@ -280,7 +280,7 @@ void CoverManagerDialog::onUploadSubmitClicked()
 {
     if (!cropWidget_->hasImage() || busy_) return;
 
-    const QByteArray jpegBytes = cropWidget_->renderCroppedJpeg(1200, 900, 90);
+    const QByteArray jpegBytes = cropWidget_->renderCroppedJpeg(720, 540, 90);
     if (jpegBytes.isEmpty()) {
         setStatus(QStringLiteral("生成裁剪图片失败"), true);
         return;

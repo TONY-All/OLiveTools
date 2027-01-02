@@ -85,6 +85,23 @@ struct AreaCategory {
     QVector<AreaSubItem> subAreas;
 };
 
+struct CoverInfo {
+    QString url;
+    int auditStatus = -1; // 0: 审核中, 1: 已通过, 2: 未通过
+    QString auditReason;
+    int selectStatus = 0;
+
+    bool isValid() const { return !url.isEmpty(); }
+};
+
+struct CoverHistoryItem {
+    QString coverUrl;
+    qint64 coverId = 0;
+    int score = 0;
+    qint64 uploadTime = 0;
+    bool inUse = false;
+};
+
 } // namespace olivetools
 
 Q_DECLARE_METATYPE(olivetools::AccountInfo)

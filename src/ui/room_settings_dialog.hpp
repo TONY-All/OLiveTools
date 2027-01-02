@@ -3,11 +3,9 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
-#include <QEvent>
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
 #include <QPushButton>
 #include <QSpinBox>
 
@@ -30,22 +28,10 @@ public:
         const StartLiveResult &streamResult,
         QWidget *parent = nullptr);
 
-protected:
-    bool eventFilter(QObject *watched, QEvent *event) override;
-    void resizeEvent(QResizeEvent *event) override;
-    void mousePressEvent(QMouseEvent *event) override;
-
 signals:
     void profileOrSettingsUpdated();
 
 private slots:
-    void onSyncRoomProfileClicked();
-    void onUpdateTitleClicked();
-    void onUpdateAnnouncementClicked();
-    void onUpdateAreaClicked();
-    void onAreaSearchChanged(const QString &keyword);
-    void onSearchResultActivated(QListWidgetItem *item);
-    void onParentAreaChanged(int index);
     void onSettingsChanged();
     void onProtocolChanged(int index);
     void onCopyServerClicked();
@@ -56,9 +42,6 @@ private slots:
 private:
     void buildUi();
     void loadState();
-    void populatePartitions(const QString &selectParent, const QString &selectSub);
-    void repositionSearchPopup();
-    void hideSearchPopup();
     void refreshStreamUi();
     void setStatus(const QString &text, bool isError = false);
     StreamEndpoint currentSelectedEndpoint() const;
@@ -68,17 +51,6 @@ private:
     ObsStreamBridge *obsBridge_ = nullptr;
     StartLiveResult streamResult_;
     bool showStreamKey_ = false;
-
-    QLineEdit *titleEdit_ = nullptr;
-    QPushButton *updateTitleBtn_ = nullptr;
-    QLineEdit *announcementEdit_ = nullptr;
-    QPushButton *updateAnnouncementBtn_ = nullptr;
-    QLineEdit *areaSearchEdit_ = nullptr;
-    QListWidget *areaSearchResults_ = nullptr;
-    QComboBox *parentAreaCombo_ = nullptr;
-    QComboBox *subAreaCombo_ = nullptr;
-    QPushButton *updateAreaBtn_ = nullptr;
-    QPushButton *syncProfileBtn_ = nullptr;
 
     QCheckBox *autoApplyObsCheck_ = nullptr;
     QCheckBox *autoStartObsCheck_ = nullptr;

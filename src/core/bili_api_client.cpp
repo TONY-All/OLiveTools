@@ -58,7 +58,8 @@ WinHttpResponse executeWinHttpRequest(
     bool isPost,
     const QByteArray &postBody,
     const QString &cookieHeader,
-    bool collectSetCookies)
+    bool collectSetCookies,
+    const QString &contentTypeOverride = QString())
 {
     WinHttpResponse result;
 
@@ -114,7 +115,10 @@ WinHttpResponse executeWinHttpRequest(
     headers += "Accept-Language: zh-CN,zh;q=0.9\r\n";
     headers += "Referer: https://link.bilibili.com/\r\n";
     if (isPost) {
-        headers += "Content-Type: application/x-www-form-urlencoded; charset=UTF-8\r\n";
+        const QString ct = contentTypeOverride.isEmpty()
+                               ? QStringLiteral("application/x-www-form-urlencoded; charset=UTF-8")
+                               : contentTypeOverride;
+        headers += "Content-Type: " + ct + "\r\n";
     }
     if (!cookieHeader.isEmpty()) {
         headers += "Cookie: " + cookieHeader + "\r\n";
@@ -434,6 +438,94 @@ void BiliApiClient::sendPostForm(const QString &baseUrl, const QMap<QString, QSt
 #endif
 }
 
+void BiliApiClient::sendPostMultipart(
+    const QString &fullUrl,
+    const QMap<QString, QString> &fields,
+    const QString &fileFieldName,
+    const QString &fileName,
+    const QString &fileMime,
+    const QByteArray &fileData,
+    JsonCallback cb)
+{
+    const QUrl url(fullUrl);
+    const QString masked = maskUrlForLog(url);
+    blog(LOG_DEBUG, "[OLiveTools] POST(multipart) %s (%lld bytes)", masked.toUtf8().constData(), static_cast<long long>(fileData.size()));
+
+    const QByteArray boundary = "----OLiveToolsFormBoundary7MA4YWxkTrZu0gW";
+    QByteArray body;
+    for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
+        body += "--" + boundary + "\r\n";
+        body += "Content-Disposition: form-data; name=\"" + it.key().toUtf8() + "\"\r\n\r\n";
+        body += it.value().toUtf8() + "\r\n";
+    }
+    body += "--" + boundary + "\r\n";
+    body += "Content-Disposition: form-data; name=\"" + fileFieldName.toUtf8() + "\"; filename=\"" + fileName.toUtf8() + "\"\r\n";
+    body += "Content-Type: " + fileMime.toUtf8() + "\r\n\r\n";
+    body += fileData + "\r\n";
+    body += "--" + boundary + "--\r\n";
+
+    const QString contentType = QStringLiteral("multipart/form-data; boundary=%1").arg(QString::fromLatin1(boundary));
+
+#ifdef _WIN32
+    QString cookieHeader;
+    if (!cookies_.isEmpty()) {
+        std::map<std::string, std::string> stdCookies;
+        for (auto it = cookies_.cbegin(); it != cookies_.cend(); ++it) {
+            stdCookies[it.key().toStdString()] = it.value().toStdString();
+        }
+        cookieHeader = QString::fromStdString(protocol::serializeCookies(stdCookies));
+    }
+
+    QPointer<BiliApiClient> self(this);
+    std::thread([self, url, body, cookieHeader, contentType, masked, cb = std::move(cb)]() mutable {
+        WinHttpResponse resp = executeWinHttpRequest(url, true, body, cookieHeader, false, contentType);
+        if (!self) return;
+        QMetaObject::invokeMethod(
+            self,
+            [resp = std::move(resp), masked, cb = std::move(cb)]() {
+                if (!resp.ok) {
+                    blog(LOG_WARNING, "[OLiveTools] POST(multipart) %s failed: %s", masked.toUtf8().constData(), resp.error.toUtf8().constData());
+                    if (cb) cb(false, QJsonObject(), resp.error);
+                    return;
+                }
+                QJsonParseError parseErr{};
+                const QJsonDocument doc = QJsonDocument::fromJson(resp.body, &parseErr);
+                if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
+                    const QString err = QStringLiteral("上传接口返回 JSON 解析失败: %1").arg(parseErr.errorString());
+                    blog(LOG_WARNING, "[OLiveTools] POST(multipart) %s parse error: %s", masked.toUtf8().constData(), err.toUtf8().constData());
+                    if (cb) cb(false, QJsonObject(), err);
+                    return;
+                }
+                const QJsonObject obj = doc.object();
+                blog(LOG_DEBUG, "[OLiveTools] POST(multipart) %s -> code=%d", masked.toUtf8().constData(), obj.value("code").toInt(-1));
+                if (cb) cb(true, obj, QString());
+            },
+            Qt::QueuedConnection);
+    }).detach();
+#else
+    QNetworkRequest req = createRequest(url, false);
+    req.setHeader(QNetworkRequest::ContentTypeHeader, contentType);
+    QNetworkReply *reply = nam_->post(req, body);
+    connect(reply, &QNetworkReply::finished, this, [reply, masked, cb = std::move(cb)]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            const QString err = reply->errorString();
+            blog(LOG_WARNING, "[OLiveTools] POST(multipart) %s failed: %s", masked.toUtf8().constData(), err.toUtf8().constData());
+            if (cb) cb(false, QJsonObject(), err);
+            return;
+        }
+        QJsonParseError parseErr{};
+        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll(), &parseErr);
+        if (parseErr.error != QJsonParseError::NoError || !doc.isObject()) {
+            const QString err = QStringLiteral("上传接口返回 JSON 解析失败: %1").arg(parseErr.errorString());
+            if (cb) cb(false, QJsonObject(), err);
+            return;
+        }
+        if (cb) cb(true, doc.object(), QString());
+    });
+#endif
+}
+
 void BiliApiClient::downloadBytes(const QString &urlStr, BytesCallback cb)
 {
     const QUrl url(urlStr);
@@ -607,6 +699,63 @@ void BiliApiClient::updateArea(const QString &roomId, const QString &areaId, con
             {"room_id", roomId},
             {"area_id", areaId},
             {"platform", "pc_link"},
+            {"csrf_token", csrf},
+            {"csrf", csrf},
+        },
+        std::move(cb));
+}
+
+void BiliApiClient::getPreLiveInfo(JsonCallback cb)
+{
+    sendGet(
+        "https://api.live.bilibili.com/xlive/app-blink/v1/preLive/PreLive",
+        {
+            {"cover", "true"},
+            {"platform", "web"},
+            {"mobi_app", "web"},
+            {"build", "1"},
+        },
+        std::move(cb));
+}
+
+void BiliApiClient::getCoverHistory(JsonCallback cb)
+{
+    sendGet(
+        "https://api.live.bilibili.com/xlive/app-blink/v1/preLive/GetCoverHistory",
+        {
+            {"platform", "web"},
+            {"build", "1"},
+        },
+        std::move(cb));
+}
+
+void BiliApiClient::uploadLiveCoverImage(const QByteArray &jpegBytes, const QString &csrf, JsonCallback cb)
+{
+    const QString url = QStringLiteral("https://api.bilibili.com/x/upload/web/image?csrf=%1").arg(csrf);
+    sendPostMultipart(
+        url,
+        {
+            {"bucket", "live"},
+            {"dir", "new_room_cover"},
+        },
+        QStringLiteral("file"),
+        QStringLiteral("cover.jpg"),
+        QStringLiteral("image/jpeg"),
+        jpegBytes,
+        std::move(cb));
+}
+
+void BiliApiClient::updatePreLiveCover(const QString &coverUrl, const QString &csrf, JsonCallback cb)
+{
+    sendPostForm(
+        "https://api.live.bilibili.com/xlive/app-blink/v1/preLive/UpdatePreLiveInfo",
+        {
+            {"platform", "web"},
+            {"mobi_app", "web"},
+            {"build", "1"},
+            {"cover", coverUrl},
+            {"coverVertical", ""},
+            {"liveDirectionType", "1"},
             {"csrf_token", csrf},
             {"csrf", csrf},
         },

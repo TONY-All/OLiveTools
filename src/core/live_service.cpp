@@ -319,4 +319,111 @@ void LiveService::stopLive(SimpleCallback cb)
     });
 }
 
+void LiveService::fetchCoverInfo(CoverInfoCallback cb)
+{
+    if (!userService_->isLoggedIn()) {
+        if (cb) cb(false, CoverInfo{}, QStringLiteral("未登录"));
+        return;
+    }
+
+    api_->getPreLiveInfo([cb = std::move(cb)](bool ok, const QJsonObject &resp, const QString &err) {
+        if (!ok || resp.value("code").toInt(-1) != 0) {
+            const QString msg = err.isEmpty() ? resp.value("message").toString(QStringLiteral("获取封面信息失败")) : err;
+            if (cb) cb(false, CoverInfo{}, msg);
+            return;
+        }
+        const QJsonObject coverObj = resp.value("data").toObject().value("cover").toObject();
+        CoverInfo info;
+        info.url = coverObj.value("url").toString();
+        info.auditStatus = coverObj.value("auditStatus").toInt(-1);
+        info.auditReason = coverObj.value("auditReason").toString();
+        info.selectStatus = coverObj.value("selectStatus").toInt(0);
+        if (cb) cb(true, info, QString());
+    });
+}
+
+void LiveService::fetchCoverHistory(CoverHistoryCallback cb)
+{
+    if (!userService_->isLoggedIn()) {
+        if (cb) cb(false, {}, QStringLiteral("未登录"));
+        return;
+    }
+
+    api_->getCoverHistory([cb = std::move(cb)](bool ok, const QJsonObject &resp, const QString &err) {
+        if (!ok || resp.value("code").toInt(-1) != 0) {
+            const QString msg = err.isEmpty() ? resp.value("message").toString(QStringLiteral("获取历史封面失败")) : err;
+            if (cb) cb(false, {}, msg);
+            return;
+        }
+        QVector<CoverHistoryItem> items;
+        const QJsonArray arr = resp.value("data").toObject().value("cover_history").toArray();
+        for (const QJsonValue &v : arr) {
+            const QJsonObject o = v.toObject();
+            CoverHistoryItem item;
+            item.coverUrl = o.value("cover_url").toString();
+            item.coverId = o.value("cover_id").toInteger(0);
+            item.score = o.value("score").toInt(0);
+            item.uploadTime = o.value("upload_time").toInteger(0);
+            item.inUse = (o.value("use_status").toInt(0) == 1);
+            if (!item.coverUrl.isEmpty()) {
+                items.push_back(item);
+            }
+        }
+        if (cb) cb(true, items, QString());
+    });
+}
+
+void LiveService::switchCoverUrl(const QString &coverUrl, SimpleCallback cb)
+{
+    const AccountInfo acc = userService_->currentAccount();
+    if (!acc.isValid() || acc.csrf.isEmpty()) {
+        if (cb) cb(false, QStringLiteral("未登录"));
+        return;
+    }
+    if (coverUrl.isEmpty()) {
+        if (cb) cb(false, QStringLiteral("封面地址为空"));
+        return;
+    }
+
+    api_->updatePreLiveCover(coverUrl, acc.csrf, [cb = std::move(cb)](bool ok, const QJsonObject &resp, const QString &err) {
+        if (ok && resp.value("code").toInt(-1) == 0) {
+            blog(LOG_INFO, "[OLiveTools] Live cover updated successfully");
+            if (cb) cb(true, QStringLiteral("封面已更新并提交审核"));
+            return;
+        }
+        const QString msg = err.isEmpty() ? resp.value("message").toString(resp.value("msg").toString(QStringLiteral("更新封面失败"))) : err;
+        blog(LOG_WARNING, "[OLiveTools] Update live cover failed: %s", msg.toUtf8().constData());
+        if (cb) cb(false, msg);
+    });
+}
+
+void LiveService::uploadAndSubmitCover(const QByteArray &jpegBytes, SimpleCallback cb)
+{
+    const AccountInfo acc = userService_->currentAccount();
+    if (!acc.isValid() || acc.csrf.isEmpty()) {
+        if (cb) cb(false, QStringLiteral("未登录"));
+        return;
+    }
+    if (jpegBytes.isEmpty()) {
+        if (cb) cb(false, QStringLiteral("图片数据为空"));
+        return;
+    }
+
+    api_->uploadLiveCoverImage(jpegBytes, acc.csrf, [this, cb = std::move(cb)](bool ok, const QJsonObject &resp, const QString &err) mutable {
+        if (!ok || resp.value("code").toInt(-1) != 0) {
+            const QString msg = err.isEmpty() ? resp.value("message").toString(resp.value("msg").toString(QStringLiteral("封面图片上传失败"))) : err;
+            blog(LOG_WARNING, "[OLiveTools] Upload cover image failed: %s", msg.toUtf8().constData());
+            if (cb) cb(false, msg);
+            return;
+        }
+        const QString bfsUrl = resp.value("data").toObject().value("location").toString();
+        if (bfsUrl.isEmpty()) {
+            if (cb) cb(false, QStringLiteral("上传成功但未返回封面 URL"));
+            return;
+        }
+        blog(LOG_INFO, "[OLiveTools] Cover image uploaded to BFS, submitting cover...");
+        switchCoverUrl(bfsUrl, std::move(cb));
+    });
+}
+
 } // namespace olivetools

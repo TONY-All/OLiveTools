@@ -53,6 +53,12 @@ public:
         JsonCallback cb);
     void updateArea(const QString &roomId, const QString &areaId, const QString &csrf, JsonCallback cb);
 
+    // 直播间封面（当前封面、云端历史封面、BFS 上传与更新）
+    void getPreLiveInfo(JsonCallback cb);
+    void getCoverHistory(JsonCallback cb);
+    void uploadLiveCoverImage(const QByteArray &jpegBytes, const QString &csrf, JsonCallback cb);
+    void updatePreLiveCover(const QString &coverUrl, const QString &csrf, JsonCallback cb);
+
     // 开关播（三步曲 + 关播）
     void getServerTimestamp(JsonCallback cb);
     void getHomePageLiveVersion(qint64 ts, JsonCallback cb);
@@ -70,6 +76,14 @@ private:
     QNetworkRequest createRequest(const QUrl &url, bool isFormPost) const;
     void sendGet(const QString &baseUrl, const QMap<QString, QString> &params, JsonCallback cb);
     void sendPostForm(const QString &baseUrl, const QMap<QString, QString> &formData, JsonCallback cb);
+    void sendPostMultipart(
+        const QString &fullUrl,
+        const QMap<QString, QString> &fields,
+        const QString &fileFieldName,
+        const QString &fileName,
+        const QString &fileMime,
+        const QByteArray &fileData,
+        JsonCallback cb);
     static QByteArray encodeForm(const QMap<QString, QString> &params);
     static QMap<QString, QString> signParams(const QMap<QString, QString> &params);
     static QString maskUrlForLog(const QUrl &url);
